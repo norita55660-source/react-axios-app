@@ -11,7 +11,7 @@ let srv: ChildProcess; let dir: string;
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "lifeos-test-"));
-  srv = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" }, stdio: "ignore" });
+  srv = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", DISABLE_RATE_LIMIT: "1" }, stdio: "ignore" });
   for (let i = 0; i < 50; i++) { try { if ((await fetch(`${BASE}/health`)).ok) return; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 200)); }
   throw new Error("server did not start");
 });
@@ -26,7 +26,7 @@ async function client(email: string) {
   };
   const reg = await call("/auth/register", "POST", { name: "T", email, password: "password123" });
   assert.equal(reg.status, 200);
-  return call;
+  return Object.assign(call, { cookie: () => cookie });
 }
 
 test("session survives a fresh /auth/me call (page reload)", async () => {
@@ -106,4 +106,31 @@ test("AI endpoints say so honestly when no key is configured", async () => {
   assert.equal((await c("/ai/status")).json.configured, false);
   const r = await c("/ai/chat", "POST", { today: "2026-12-18", messages: [{ role: "user", content: "hi" }] });
   assert.equal(r.status, 503);
+});
+
+test("bulk insert accepts a parent created in the same request", async () => {
+  const c = await client("bulk@test.dev");
+  const pid = "11111111-1111-4111-8111-111111111111";
+  const r = await c("/items/bulk", "POST", { items: [{ id: pid, collection: "goals", title: "G" }, { collection: "milestones", parent_id: pid, title: "M" }] });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.items[1].parent_id, pid);
+  const bad = await c("/items/bulk", "POST", { items: [{ collection: "milestones", parent_id: "22222222-2222-4222-8222-222222222222", title: "X" }] });
+  assert.equal(bad.status, 400);
+});
+
+test("images are stored in the database and private to their owner", async () => {
+  const cookie = (await client("img@test.dev")).cookie();
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000200d1e0b6a70000000049454e44ae426082", "hex");
+  const fd = new FormData(); fd.append("file", new Blob([png], { type: "image/png" }), "dot.png");
+  const up = await fetch(`${BASE}/files`, { method: "POST", headers: { Cookie: cookie }, body: fd });
+  assert.equal(up.status, 200);
+  const { url } = await up.json() as { url: string };
+  const got = await fetch(`http://127.0.0.1:${PORT}${url}`, { headers: { Cookie: cookie } });
+  assert.equal(got.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}${url}`)).status, 401);
+  const del = await fetch(`${BASE}/me`, { method: "DELETE", headers: { Cookie: cookie } });
+  assert.equal(del.status, 200);
+  const login = await fetch(`${BASE}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "img@test.dev", password: "password123" }) });
+  assert.equal(login.status, 401);
 });

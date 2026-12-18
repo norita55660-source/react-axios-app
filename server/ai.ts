@@ -19,13 +19,13 @@ function getClient() {
 type Row = { collection: string; title: string; data: string; done: number; parent_id: string | null; id: string };
 
 /** Build a compact, factual snapshot of the user's planner for grounding the assistant. */
-export function buildContext(userId: string, today: string): string {
-  const rows = db.prepare(`SELECT id, collection, title, data, done, parent_id FROM items WHERE user_id = ? AND collection IN
-     ('tasks','events','habits','goals','milestones','exams','subjects','chapters','routine','supplements','projects','assignments')`).all(userId) as Row[];
+export async function buildContext(userId: string, today: string): Promise<string> {
+  const rows = await db.all<Row>(`SELECT id, collection, title, data, done, parent_id FROM items WHERE user_id = ? AND collection IN
+     ('tasks','events','habits','goals','milestones','exams','subjects','chapters','routine','supplements','projects','assignments')`, userId);
   const parse = (r: Row) => ({ ...r, d: JSON.parse(r.data || "{}") as Record<string, unknown> });
   const all = rows.map(parse);
   const by = (c: string) => all.filter((r) => r.collection === c);
-  const logs = db.prepare(`SELECT key, day, value FROM logs WHERE user_id = ? AND day >= date(?, '-7 day')`).all(userId, today) as { key: string; day: string; value: number }[];
+  const logs = await db.all<{ key: string; day: string; value: number }>(`SELECT key, day, value FROM logs WHERE user_id = ? AND day >= date(?, '-7 day')`, userId, today);
   const lines: string[] = [`Today is ${today}.`];
   const openTasks = by("tasks").filter((t) => !t.done).slice(0, 60);
   lines.push(`Open tasks (${openTasks.length}):`, ...openTasks.map((t) => `- ${t.title}${t.d.due ? ` (due ${t.d.due})` : ""}${t.d.priority ? ` [${t.d.priority}]` : ""}`));
@@ -62,7 +62,7 @@ Never prescribe supplements or medication or invent dosages; for health question
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void) {
-  const context = buildContext(userId, today);
+  const context = await buildContext(userId, today);
   const stream = getClient().beta.messages.stream({
     model: AI_MODEL,
     max_tokens: 16000,
@@ -123,13 +123,14 @@ export async function sortBrainDump(userId: string, today: string, weekday: stri
   const instructions = mode === "sort"
     ? `Sort each thought from this brain dump into planner items. Anything with a specific day/time is an "event"; to-dos without a time are "task" (put a due date in "date" if one is mentioned); things that repeat ("every day", "3x a week") are "habit" or a repeating event when they have a time; the rest are "note". Resolve relative dates against today. Keep titles short and in the user's language.`
     : `Using the planner snapshot, propose time blocks for the request below. Return "event" items with date, time and end for each block, plus "task" items for anything that should simply be done. Avoid clashing with existing events. Keep it realistic, with breaks.`;
+  const snapshot = mode === "plan" ? await buildContext(userId, today) : "";
   const res = await getClient().beta.messages.create({
     model: AI_MODEL,
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     output_config: { effort: "low", format: { type: "json_schema", schema: SORT_SCHEMA } },
-    system: `${instructions}\nToday is ${weekday} ${today}.${mode === "plan" ? `\nPlanner snapshot:\n${buildContext(userId, today)}` : ""}`,
+    system: `${instructions}\nToday is ${weekday} ${today}.${snapshot ? `\nPlanner snapshot:\n${snapshot}` : ""}`,
     messages: [{ role: "user", content: text }],
   } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[] };
   if (res.stop_reason === "refusal") throw new Error("The assistant declined this request.");

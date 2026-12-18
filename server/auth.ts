@@ -1,17 +1,15 @@
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import { DATA_DIR } from "./db.js";
+import { db } from "./db.js";
 
-function loadSecret(): string {
-  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
-  const file = path.join(DATA_DIR, ".jwt-secret");
-  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString("hex"), { mode: 0o600 });
-  return fs.readFileSync(file, "utf8").trim();
+/** JWT_SECRET from the environment, otherwise a random secret generated once and kept in the database. */
+let SECRET = "";
+export async function loadSecret() {
+  if (process.env.JWT_SECRET) { SECRET = process.env.JWT_SECRET; return; }
+  await db.run(`INSERT OR IGNORE INTO meta (key, value) VALUES ('jwt_secret', ?)`, crypto.randomBytes(48).toString("hex"));
+  SECRET = (await db.get<{ value: string }>(`SELECT value FROM meta WHERE key = 'jwt_secret'`))!.value;
 }
-const SECRET = loadSecret();
 const COOKIE = "lifeos_session";
 
 export interface AuthedRequest extends Request { userId: string }
@@ -46,6 +44,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 const hits = new Map<string, { n: number; t: number }>();
 export function rateLimit(max: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
+    if (process.env.DISABLE_RATE_LIMIT === "1") return next(); // test suite only
     const key = `${req.path}:${req.ip}`;
     const now = Date.now();
     const h = hits.get(key);

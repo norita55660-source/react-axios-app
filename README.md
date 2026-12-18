@@ -37,7 +37,7 @@ Requires Node 20.12 or newer. The SQLite database is created automatically in `d
 |---|---|
 | `ANTHROPIC_API_KEY` | Turns on the AI assistant, AI brain-dump sorting and "Plan my day". Stays on the server and is never sent to the browser. Without it, those features say so and the app uses its built-in parser. |
 | `AI_MODEL` | Optional model override (default `claude-opus-5-5`). |
-| `JWT_SECRET` | Signs session cookies. If it isn't set, a random secret is generated once and saved to `data/.jwt-secret`. |
+| `JWT_SECRET` | Signs session cookies. If it isn't set, a random secret is generated once and kept in the database. |
 | `DATA_DIR` | Database and uploads folder (default `./data`). |
 | `PORT` | Server port (default `3001`). |
 | `FORCE_SECURE_COOKIES` | `1` always marks the session cookie `Secure`. By default the flag follows the request protocol (`X-Forwarded-Proto` is trusted behind one proxy). |
@@ -93,7 +93,7 @@ Every checkbox writes to the database:
 ## Architecture
 
 ```
-server/            Express 5 + better-sqlite3 (WAL), run with tsx
+server/            Express 5 + libSQL (local SQLite file, or Turso when TURSO_DATABASE_URL is set), run with tsx
   index.ts         REST API, auth, uploads, export/import, AI endpoints, static hosting
   db.ts            Schema + append-only migrations (schema_migrations table)
   auth.ts          bcrypt passwords, JWT in an httpOnly SameSite=Lax cookie, rate limiting
@@ -123,11 +123,22 @@ Every query is scoped to the signed-in user, and parent ownership is checked whe
 - The session cookie is httpOnly with SameSite=Lax.
 - Login, registration, password changes and AI calls are rate limited.
 - Every input is validated with zod.
-- Uploads accept images only, up to 8 MB, and each file is served only to its owner.
+- Uploads accept images only, up to 4 MB, are stored in the database, and each file is served only to its owner.
 - Security headers are set (`nosniff`, `X-Frame-Options`, `Referrer-Policy`).
 - The AI key stays on the server.
 
 ---
+
+## Deploy on Vercel
+
+The repo builds in Vercel's Build Output API format (`npm run build:vercel`, set in `vercel.json`): the client is served from Vercel's CDN and the whole Express API runs as one Node function.
+
+1. On vercel.com: **Add New → Project**, import this GitHub repository, keep the defaults, deploy.
+2. In the project: **Storage → Create / Connect → Turso** (free plan) and connect it to the project. It adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Without them the API cannot start (Vercel has no persistent disk).
+3. Optional: **Settings → Environment Variables → `ANTHROPIC_API_KEY`** for the AI features.
+4. **Redeploy** so the variables are picked up.
+
+Tables are created automatically on the first request; the session secret is generated once and kept in the database (or set `JWT_SECRET`). Images are stored in the database, max 4 MB each.
 
 ## Deploy on Render
 
