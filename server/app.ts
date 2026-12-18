@@ -243,11 +243,16 @@ app.post("/api/import", h(async (req, res) => {
 
 // ───────── AI ─────────
 const Today = z.object({ today: Day, weekday: z.string().max(20).default("") });
+const geminiMsg = (e: GeminiError) =>
+  e.status === 429 ? "The AI is busy or the free quota is used up, try again in a minute."
+  : e.status === 400 || e.status === 403 ? "The AI key on the server is invalid."
+  : e.status >= 500 ? "Google's AI is overloaded right now. Try again in a minute."
+  : `AI error (${e.status}).`;
 const aiError = (res: express.Response, e: unknown) => {
   if (e instanceof Anthropic.AuthenticationError) return res.status(502).json({ error: "The AI key on the server is invalid." });
   if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "The AI is busy, try again in a moment." });
   if (e instanceof Anthropic.APIError) return res.status(502).json({ error: `AI error (${e.status ?? "network"}).` });
-  if (e instanceof GeminiError) return res.status(e.status === 429 ? 429 : 502).json({ error: e.status === 429 ? "The AI is busy or the free quota is used up, try again later." : e.status === 400 || e.status === 403 ? "The AI key on the server is invalid." : `AI error (${e.status}).` });
+  if (e instanceof GeminiError) return res.status(e.status === 429 ? 429 : 502).json({ error: geminiMsg(e) });
   if (e instanceof z.ZodError) return res.status(502).json({ error: "AI returned an unexpected format, please retry." });
   return res.status(502).json({ error: e instanceof Error ? e.message : "AI request failed" });
 };
@@ -264,7 +269,7 @@ app.post("/api/ai/chat", rateLimit(30, 60_000), h(async (req, res) => {
     send({ done: true });
   } catch (e) {
     console.error(e);
-    send({ error: e instanceof GeminiError && e.status === 429 ? "The AI is busy or the free quota is used up, try again later." : e instanceof Anthropic.APIError || e instanceof GeminiError ? `AI error (${e.status ?? "network"})` : "AI request failed" });
+    send({ error: e instanceof GeminiError ? geminiMsg(e) : e instanceof Anthropic.APIError || e instanceof GeminiError ? `AI error (${e.status ?? "network"})` : "AI request failed" });
   }
   res.end();
 }));

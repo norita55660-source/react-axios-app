@@ -59,10 +59,10 @@ type Added = { id: string; title: string; collection: string; when?: string | nu
 const KIND_LABEL: Record<string, string> = { tasks: "Task", events: "Event", habits: "Habit", notes: "Note" };
 
 /** Items the user explicitly asked for in this message, added to the planner straight away. */
-async function autoAdd(text: string): Promise<Added[]> {
+async function autoAdd(text: string, signal: AbortSignal): Promise<Added[]> {
   const today = todayKey();
-  const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text, today, weekday: fmt(today, { weekday: "long" }), mode: "act" } });
-  if (!items.length) return [];
+  const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text, today, weekday: fmt(today, { weekday: "long" }), mode: "act" }, signal });
+  if (!items.length || signal.aborted) return [];
   const created = await createItems(items.map((d) => toNewItem({ ...d, repeat: d.repeat ?? "none" })));
   return created.map((it) => ({ id: it.id, title: it.title, collection: it.collection, when: [it.data.date ?? it.data.due, it.data.time].filter(Boolean).join(" ") || null }));
 }
@@ -167,14 +167,21 @@ export default function Assistant() {
     while (history.length && history[0].role !== "user") history.shift();
     const userSaved = createItem({ collection: "ai_messages", title: content.slice(0, 80), data: { role: "user", content, thread: t } });
     const ctrl = new AbortController(); abort.current = ctrl;
+    // Never spin forever: give up after 70 s (Stop cancels at once).
+    const limit = setTimeout(() => ctrl.abort(new DOMException("timeout", "TimeoutError")), 70_000);
     let out = "";
     // In parallel with the answer: add whatever the message explicitly asks for.
-    const adding = autoAdd(content).catch(() => [] as Added[]);
+    const adding = autoAdd(content, ctrl.signal).catch((e) => {
+      if (!ctrl.signal.aborted) toast(`Couldn't add to your planner: ${e instanceof Error ? e.message : "AI failed"}`, "error");
+      return [] as Added[];
+    });
     try {
       await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
+      if (ctrl.signal.reason instanceof DOMException && ctrl.signal.reason.name === "TimeoutError") toast("The AI took too long. Try again in a minute.", "error");
+      else if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
     } finally {
+      clearTimeout(limit);
       await userSaved;
       const added = await adding;
       if (added.length) toast(`Added ${added.length} item(s) to your planner`);

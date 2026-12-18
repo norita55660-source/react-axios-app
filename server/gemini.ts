@@ -12,8 +12,16 @@ export class GeminiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-async function call(path: string, init?: RequestInit) {
-  const res = await fetch(`${BASE}/${path}`, { ...init, headers: { "Content-Type": "application/json", "x-goog-api-key": key(), ...init?.headers } });
+async function call(path: string, init?: RequestInit, timeoutMs = 30_000) {
+  // The time limit covers waiting for Gemini to start answering, not reading a long streamed answer.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/${path}`, { ...init, signal: ctrl.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": key(), ...init?.headers } });
+  } catch (e) {
+    throw new GeminiError(504, ctrl.signal.aborted ? "Gemini took too long to answer." : "Could not reach Gemini.");
+  } finally { clearTimeout(timer); }
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new GeminiError(res.status, body?.error?.message ?? `Gemini error ${res.status}`);
@@ -21,19 +29,42 @@ async function call(path: string, init?: RequestInit) {
   return res;
 }
 
-let picked: string | null = process.env.GEMINI_MODEL ?? null;
-/** Newest stable Gemini "flash" model this key can use (flash models are on the free tier). */
-export async function geminiModel(): Promise<string> {
-  if (picked) return picked;
+/** Overloaded, rate-limited or unavailable: worth trying again with another model. */
+const retryable = (e: unknown) => e instanceof GeminiError && [404, 429, 500, 502, 503, 504].includes(e.status);
+
+let candidates: string[] | null = null;
+/**
+ * Models to try, best first: GEMINI_MODEL if set, then the stable "flash" models this key can use (newest first),
+ * then the "flash-lite" ones. Google often answers 503 "overloaded" for its newest model, so a request moves down the list.
+ */
+async function geminiModels(): Promise<string[]> {
+  if (candidates) return candidates;
   const res = await call("models?pageSize=200");
   const { models = [] } = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
-  const version = (n: string) => Number(/gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)?.[1] ?? NaN);
-  const best = models
-    .map((m) => ({ name: m.name.replace(/^models\//, ""), ok: m.supportedGenerationMethods?.includes("generateContent") }))
-    .filter((m) => m.ok && !Number.isNaN(version(m.name)))
-    .sort((a, b) => version(b.name) - version(a.name))[0];
-  if (!best) throw new GeminiError(404, "No Gemini flash model is available for this API key.");
-  return (picked = best.name);
+  const usable = models.filter((m) => m.supportedGenerationMethods?.includes("generateContent")).map((m) => m.name.replace(/^models\//, ""));
+  const ranked = (re: RegExp) => usable.filter((n) => re.test(n)).sort((a, b) => Number(re.exec(b)![1]) - Number(re.exec(a)![1]));
+  const list = [process.env.GEMINI_MODEL, ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash$/), ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash-lite$/)].filter((n): n is string => Boolean(n));
+  if (!list.length) throw new GeminiError(404, "No Gemini flash model is available for this API key.");
+  return (candidates = [...new Set(list)].slice(0, 4));
+}
+/** The model tried first (shown in the app). */
+export async function geminiModel(): Promise<string> { return (await geminiModels())[0]; }
+
+/** Runs `fn` with each candidate model until one answers; waits a moment between tries. */
+async function withFallback<T>(fn: (model: string) => Promise<T>): Promise<T> {
+  const list = await geminiModels();
+  const started = Date.now();
+  let last: unknown;
+  for (let i = 0; i < list.length; i++) {
+    if (i > 0 && Date.now() - started > 35_000) break; // stay inside the server's time limit
+    try { return await fn(list[i]); } catch (e) {
+      last = e;
+      if (!retryable(e)) throw e;
+      console.warn(`Gemini ${list[i]} failed (${(e as GeminiError).status}), trying the next model`);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  throw last;
 }
 
 type Msg = { role: "user" | "assistant"; content: string };
@@ -41,11 +72,11 @@ const contents = (messages: Msg[]) => messages.map((m) => ({ role: m.role === "a
 type Chunk = { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
 
 export async function geminiStream(system: string, messages: Msg[], onText: (t: string) => void) {
-  const model = await geminiModel();
-  const res = await call(`models/${model}:streamGenerateContent?alt=sse`, {
+  // Fallback only before any text has been sent: the stream is opened (and checked) inside withFallback.
+  const res = await withFallback((model) => call(`models/${model}:streamGenerateContent?alt=sse`, {
     method: "POST",
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: contents(messages), generationConfig: { maxOutputTokens: 8192 } }),
-  });
+  }, 20_000));
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buf = "", finish = "", blocked = "";
@@ -70,15 +101,14 @@ export async function geminiStream(system: string, messages: Msg[], onText: (t: 
 
 /** One JSON answer, validated by the caller's schema. */
 export async function geminiJson<T>(system: string, text: string, schemaHint: string, schema: z.ZodType<T>): Promise<T> {
-  const model = await geminiModel();
-  const res = await call(`models/${model}:generateContent`, {
+  const res = await withFallback((model) => call(`models/${model}:generateContent`, {
     method: "POST",
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: `${system}\n\nAnswer with JSON only, matching this shape:\n${schemaHint}` }] },
       contents: [{ role: "user", parts: [{ text }] }],
       generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 },
     }),
-  });
+  }, 25_000));
   const out = await res.json() as Chunk;
   const txt = out.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   if (!txt) throw new Error("The assistant declined this request.");
