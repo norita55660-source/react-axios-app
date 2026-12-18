@@ -1,0 +1,180 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Bot, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wand2 } from "lucide-react";
+import { PageHeader, Card, Spinner, cx, Empty } from "../components/ui";
+import { useCollection, createItem, createItems, deleteItem, toast, type Item } from "../lib/store";
+import { api } from "../lib/api";
+import { todayKey, fmt } from "../lib/dates";
+import { DraftChip, toNewItem, type Draft } from "../components/QuickAdd";
+
+const SUGGESTIONS = [
+  "What should I focus on today?",
+  "Make me a revision plan for my next exam.",
+  "How consistent have my habits been this week?",
+  "Help me break my biggest goal into weekly steps.",
+  "I feel overwhelmed — help me prioritise my tasks.",
+];
+
+/** Tiny, safe markdown: paragraphs, bullet/numbered lists, **bold**, `code`. No HTML injection. */
+function inline(s: string): ReactNode[] {
+  return s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, i) => p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : p.startsWith("`") && p.endsWith("`") ? <code key={i} className="rounded bg-white/10 px-1">{p.slice(1, -1)}</code> : p);
+}
+function Markdown({ text }: { text: string }) {
+  const blocks: ReactNode[] = []; let list: { ordered: boolean; items: string[] } | null = null;
+  const flush = () => { if (list) { const L = list.ordered ? "ol" : "ul"; blocks.push(<L key={blocks.length} className={cx("my-1 space-y-0.5 pl-5", list.ordered ? "list-decimal" : "list-disc")}>{list.items.map((t, i) => <li key={i}>{inline(t)}</li>)}</L>); list = null; } };
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    const b = line.match(/^\s*[-*•]\s+(.*)/); const n = line.match(/^\s*\d+[.)]\s+(.*)/);
+    if (b || n) { const ordered = !!n; if (!list || list.ordered !== ordered) { flush(); list = { ordered, items: [] }; } list.items.push((b ?? n)![1]); continue; }
+    flush();
+    if (!line.trim()) continue;
+    const h = line.match(/^#{1,4}\s+(.*)/);
+    blocks.push(h ? <p key={blocks.length} className="mt-2 font-semibold text-accent-soft">{inline(h[1])}</p> : <p key={blocks.length} className="my-1">{inline(line)}</p>);
+  }
+  flush();
+  return <div className="text-sm leading-relaxed">{blocks}</div>;
+}
+
+async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal) {
+  const today = todayKey();
+  const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages }), signal });
+  if (!res.ok || !res.body) { let m = res.statusText; try { m = (await res.json()).error ?? m; } catch { /* */ } throw new Error(m); }
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      const line = chunk.split("\n").find((l) => l.startsWith("data: ")); if (!line) continue;
+      const ev = JSON.parse(line.slice(6)) as { text?: string; done?: boolean; error?: string };
+      if (ev.error) throw new Error(ev.error);
+      if (ev.text) onText(ev.text);
+    }
+  }
+}
+
+function PlanMyDay() {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const today = todayKey();
+      const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text: `Plan my day today (${today}). Use my open tasks, events, habits, exams and goals. Propose time blocks for today only, without duplicating events that already exist.${note.trim() ? `\nExtra context from me: ${note.trim()}` : ""}`, today, weekday: fmt(today, { weekday: "long" }), mode: "plan" } });
+      setDrafts(items.map((d) => ({ ...d, repeat: d.repeat ?? "none" })));
+    } catch (e) { toast(e instanceof Error ? e.message : "AI failed", "error"); } finally { setBusy(false); }
+  };
+  return (
+    <Card title="Plan my day" icon={<Wand2 size={13} />}>
+      {!drafts ? (
+        <>
+          <p className="mb-2 text-sm text-white/60">Claude reads your planner and proposes time blocks. Nothing is added until you confirm.</p>
+          <textarea className="input min-h-[70px]" placeholder="Optional: “gym after class, I'm tired, finish the report”" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Extra context" />
+          <button className="btn-primary mt-3 w-full" disabled={busy} onClick={run}>{busy ? <Spinner className="h-4 w-4 text-white" /> : <Sparkles size={15} />}Propose a plan</button>
+        </>
+      ) : (
+        <>
+          {drafts.length ? <div className="space-y-2">{drafts.map((d, i) => <DraftChip key={i} d={d} onRemove={() => setDrafts(drafts.filter((_, j) => j !== i))} onKind={(k) => setDrafts(drafts.map((x, j) => (j === i ? { ...x, kind: k } : x)))} />)}</div> : <p className="text-sm text-white/60">No suggestions — your day already looks planned.</p>}
+          <div className="mt-3 flex justify-end gap-2"><button className="btn-ghost" onClick={() => setDrafts(null)}>Back</button><button className="btn-primary" disabled={!drafts.length} onClick={async () => { await createItems(drafts.map(toNewItem)); toast(`Added ${drafts.length} item(s) to your planner`); setDrafts(null); setNote(""); }}>Add to planner</button></div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+export default function Assistant() {
+  const all = useCollection("ai_messages", null);
+  const [status, setStatus] = useState<{ configured: boolean; model: string | null } | null>(null);
+  const threads = useMemo(() => {
+    const m = new Map<string, Item[]>();
+    for (const x of [...all].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.position - b.position)) { const t = x.data.thread ?? "default"; m.set(t, [...(m.get(t) ?? []), x]); }
+    return [...m.entries()].sort((a, b) => b[1][b[1].length - 1].created_at.localeCompare(a[1][a[1].length - 1].created_at));
+  }, [all]);
+  const [thread, setThread] = useState<string | null>(null);
+  const active = thread ?? threads[0]?.[0] ?? null;
+  const msgs = threads.find(([t]) => t === active)?.[1] ?? [];
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { api<{ configured: boolean; model: string | null }>("/ai/status").then(setStatus).catch(() => setStatus({ configured: false, model: null })); }, []);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs.length, streaming]);
+
+  const send = async (text: string) => {
+    const content = text.trim(); if (!content || streaming !== null) return;
+    const t = active ?? crypto.randomUUID();
+    setThread(t); setInput(""); setStreaming("");
+    const history = [...msgs.map((m) => ({ role: m.data.role as string, content: m.data.content as string })), { role: "user", content }].slice(-40);
+    while (history.length && history[0].role !== "user") history.shift();
+    const userSaved = createItem({ collection: "ai_messages", title: content.slice(0, 80), data: { role: "user", content, thread: t } });
+    const ctrl = new AbortController(); abort.current = ctrl;
+    let out = "";
+    try {
+      await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
+    } finally {
+      await userSaved;
+      if (out.trim()) await createItem({ collection: "ai_messages", title: out.slice(0, 80), data: { role: "assistant", content: out, thread: t } });
+      setStreaming(null); abort.current = null;
+    }
+  };
+  const newChat = () => { setThread(crypto.randomUUID()); setInput(""); };
+  const deleteThread = async (t: string) => { for (const m of threads.find(([x]) => x === t)?.[1] ?? []) await deleteItem(m.id, { undo: false }); if (t === active) setThread(null); };
+
+  if (status && !status.configured) return (
+    <div>
+      <PageHeader eyebrow="AI Assistant" title="Plan smarter with Claude" />
+      <Empty icon={<Bot />} title="The AI assistant isn't connected yet" hint={<>The assistant runs on the server so your API key stays private. Add <code className="rounded bg-white/10 px-1">ANTHROPIC_API_KEY</code> to the server environment and restart it. Everything else in My Life OS works without it — the brain dump uses the built-in parser.</>} />
+    </div>
+  );
+  const shown = msgs;
+  return (
+    <div>
+      <PageHeader eyebrow="AI Assistant" title="Plan smarter with Claude" tagline="It can read your planner (tasks, events, habits, goals, exams) to answer. Conversations are saved to your account." />
+      <div className="grid gap-5 xl:grid-cols-[220px_1fr_320px]">
+        <aside className="hidden space-y-2 xl:block">
+          <button className="btn-primary w-full" onClick={newChat}><MessageSquarePlus size={15} />New chat</button>
+          {threads.map(([t, m]) => (
+            <div key={t} className={cx("group flex items-center gap-1 rounded-xl px-3 py-2 text-sm transition hover:bg-white/10", t === active && "bg-white/10")}>
+              <button className="min-w-0 flex-1 truncate text-left" onClick={() => setThread(t)}>{m[0].title}</button>
+              <button className="opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label="Delete conversation" onClick={() => deleteThread(t)}><Trash2 size={13} className="text-white/50" /></button>
+            </div>
+          ))}
+        </aside>
+        <div className="glass flex min-h-[60vh] flex-col">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 xl:hidden">
+            <select className="max-w-[60%] truncate bg-transparent text-sm" value={active ?? ""} onChange={(e) => setThread(e.target.value)} aria-label="Conversation">{threads.map(([t, m]) => <option key={t} value={t}>{m[0].title}</option>)}{active && !threads.some(([t]) => t === active) && <option value={active}>New chat</option>}</select>
+            <button className="btn-ghost py-1 text-xs" onClick={newChat}><MessageSquarePlus size={14} />New</button>
+          </div>
+          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6" aria-live="polite">
+            {!status && <div className="grid h-full place-items-center"><Spinner /></div>}
+            {status && !shown.length && streaming === null && (
+              <div className="grid h-full place-items-center text-center">
+                <div><div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent-2 shadow-glow"><Bot /></div><p className="h-display text-2xl">How can I help today?</p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">{SUGGESTIONS.map((s) => <button key={s} className="chip text-xs" onClick={() => send(s)}>{s}</button>)}</div></div>
+              </div>
+            )}
+            {shown.map((m) => (
+              <div key={m.id} className={cx("flex", m.data.role === "user" ? "justify-end" : "justify-start")}>
+                <div className={cx("max-w-[85%] rounded-3xl px-4 py-3", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <Markdown text={m.data.content} />}</div>
+              </div>
+            ))}
+            {streaming !== null && <div className="flex"><div className="glass-inset max-w-[85%] rounded-3xl px-4 py-3">{streaming ? <Markdown text={streaming} /> : <Spinner className="h-4 w-4" />}</div></div>}
+            <div ref={end} />
+          </div>
+          <form className="flex items-end gap-2 border-t border-white/10 p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+            <textarea className="input max-h-40 min-h-[44px] flex-1 resize-none" rows={1} placeholder="Ask anything about your plans…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
+            {streaming !== null ? <button type="button" className="btn-ghost h-11" onClick={() => abort.current?.abort()} aria-label="Stop"><Square size={15} /></button>
+              : <button className="btn-primary h-11" disabled={!input.trim() || !status} aria-label="Send"><Send size={15} /></button>}
+          </form>
+        </div>
+        <div className="space-y-5">
+          <PlanMyDay />
+          <Card title="Privacy"><p className="text-xs leading-relaxed text-white/55">Your messages and a summary of your planner are sent to Anthropic's API through this app's server to generate answers. The API key never reaches your browser. {status?.model && <>Model: <code>{status.model}</code>.</>}</p></Card>
+        </div>
+      </div>
+    </div>
+  );
+}

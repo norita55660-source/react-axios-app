@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Theme tokens (RGB triplets so Tailwind alpha works) ── */
+:root, [data-theme="orchid"] {
+  --bg-0: 13 4 24; --bg-1: 26 8 44; --bg-2: 44 14 70;
+  --accent: 255 79 200; --accent-2: 139 92 246; --accent-soft: 246 196 255;
+  --glow-a: 255 60 190; --glow-b: 120 60 255;
+}
+[data-theme="royal"] {
+  --bg-0: 10 6 30; --bg-1: 22 14 62; --bg-2: 40 28 100;
+  --accent: 168 132 255; --accent-2: 255 110 210; --accent-soft: 214 200 255;
+  --glow-a: 110 80 255; --glow-b: 230 80 200;
+}
+[data-theme="magenta"] {
+  --bg-0: 40 4 40; --bg-1: 74 10 70; --bg-2: 110 20 100;
+  --accent: 255 120 220; --accent-2: 190 110 255; --accent-soft: 255 210 245;
+  --glow-a: 255 40 170; --glow-b: 170 40 220;
+}
+[data-theme="rose"] {
+  --bg-0: 24 6 18; --bg-1: 46 12 34; --bg-2: 72 22 54;
+  --accent: 255 140 180; --accent-2: 200 140 255; --accent-soft: 255 214 230;
+  --glow-a: 255 100 150; --glow-b: 160 90 230;
+}
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-ink-950 text-white font-sans antialiased;
+  background-image:
+    radial-gradient(60rem 40rem at 85% -10%, rgb(var(--glow-a) / .28), transparent 60%),
+    radial-gradient(50rem 40rem at -10% 30%, rgb(var(--glow-b) / .30), transparent 60%),
+    radial-gradient(40rem 30rem at 60% 110%, rgb(var(--glow-a) / .18), transparent 60%),
+    linear-gradient(180deg, rgb(var(--bg-1)), rgb(var(--bg-0)));
+  background-attachment: fixed;
+  -webkit-tap-highlight-color: transparent;
+}
+::selection { background: rgb(var(--accent) / .45); }
+* { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .18) transparent; }
+
+@layer components {
+  .glass {
+    @apply relative rounded-3xl border border-white/[.10] bg-white/[.055] shadow-glass backdrop-blur-xl;
+    background-image: linear-gradient(160deg, rgb(255 255 255 / .09), rgb(255 255 255 / .02) 40%, rgb(var(--accent-2) / .05));
+  }
+  .glass-strong { @apply glass bg-white/[.09]; }
+  .glass-inset { @apply rounded-2xl border border-white/[.08] bg-black/[.18]; }
+  .label { @apply text-[11px] font-semibold uppercase tracking-[.16em] text-white/55; }
+  .h-display { @apply font-display font-semibold tracking-tight; font-variation-settings: "SOFT" 100, "opsz" 72; }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-[15px] text-white placeholder-white/35 outline-none transition
+      focus:border-accent/60 focus:bg-black/30 focus:ring-4 focus:ring-accent/15;
+  }
+  .btn { @apply inline-flex select-none items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition active:scale-[.97] disabled:pointer-events-none disabled:opacity-50; }
+  .btn-primary { @apply btn text-white; background: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent-2))); box-shadow: 0 8px 24px -8px rgb(var(--accent) / .7), inset 0 1px 0 rgb(255 255 255 / .35); }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-ghost { @apply btn border border-white/[.12] bg-white/[.06] text-white/85 hover:bg-white/[.12]; }
+  .btn-icon { @apply inline-grid h-9 w-9 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white active:scale-95; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[.07] px-2.5 py-0.5 text-[11px] font-medium text-white/75; }
+  .link { @apply text-accent-soft underline-offset-4 hover:underline; }
+}
+
+.focus-ring:focus-visible, button:focus-visible, a:focus-visible, [role="checkbox"]:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+
+/* Vision board coverflow */
+.coverflow { perspective: 1200px; }
+.coverflow-item { transform-style: preserve-3d; transition: transform .6s cubic-bezier(.2,.8,.2,1), opacity .6s, filter .6s; }
+
+/* Tilt cards */
+.tilt { transform-style: preserve-3d; transition: transform .25s ease; }
+
+/* reduced motion: user setting or OS */
+[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+@media (prefers-reduced-motion: reduce) { .animate-floaty { animation: none; } }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+.pb-safe { padding-bottom: max(env(safe-area-inset-bottom), .5rem); }
+input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(1) opacity(.6); }
+select option { background: #1d0b30; }

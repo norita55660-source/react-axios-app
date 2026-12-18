@@ -1,0 +1,1 @@
+{ "name": "My Life OS", "short_name": "Life OS", "start_url": "/", "display": "standalone", "background_color": "#14061f", "theme_color": "#14061f", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
