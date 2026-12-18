@@ -33,6 +33,7 @@ async function call(path: string, init?: RequestInit, timeoutMs = 30_000) {
 const retryable = (e: unknown) => e instanceof GeminiError && [404, 429, 500, 502, 503, 504].includes(e.status);
 
 let candidates: string[] | null = null;
+let available: string[] = [];
 /**
  * Models to try, best first: GEMINI_MODEL if set, then the stable "flash" models this key can use (newest first),
  * then the "flash-lite" ones. Google often answers 503 "overloaded" for its newest model, so a request moves down the list.
@@ -41,30 +42,39 @@ async function geminiModels(): Promise<string[]> {
   if (candidates) return candidates;
   const res = await call("models?pageSize=200");
   const { models = [] } = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  available = models.map((m) => m.name.replace(/^models\//, "")).filter((n) => /^gemini/.test(n));
   const usable = models.filter((m) => m.supportedGenerationMethods?.includes("generateContent")).map((m) => m.name.replace(/^models\//, ""));
   const ranked = (re: RegExp) => usable.filter((n) => re.test(n)).sort((a, b) => Number(re.exec(b)![1]) - Number(re.exec(a)![1]));
-  const list = [process.env.GEMINI_MODEL, ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash$/), ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash-lite$/)].filter((n): n is string => Boolean(n));
+  // Google's "-latest" aliases and 2.5 point at the free-tier models and answer fastest; the newest numbered flash
+  // models are often slow, overloaded or paid-only on a free key, so they come last.
+  const preferred = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"].filter((n) => usable.includes(n));
+  const list = [process.env.GEMINI_MODEL, ...preferred, ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash$/), ...ranked(/^gemini-(\d+(?:\.\d+)?)-flash-lite$/)].filter((n): n is string => Boolean(n));
   if (!list.length) throw new GeminiError(404, "No Gemini flash model is available for this API key.");
-  return (candidates = [...new Set(list)].slice(0, 4));
+  return (candidates = [...new Set(list)].slice(0, 5));
 }
 /** The model tried first (shown in the app). */
 export async function geminiModel(): Promise<string> { return (await geminiModels())[0]; }
+/** Every model a request may use, in order (for diagnostics). */
+export async function geminiAllModels(): Promise<{ candidates: string[]; available: string[] }> { await geminiModels(); return { candidates: candidates!, available }; }
 
 /** Runs `fn` with each candidate model until one answers; waits a moment between tries. */
 async function withFallback<T>(fn: (model: string) => Promise<T>): Promise<T> {
   const list = await geminiModels();
   const started = Date.now();
   let last: unknown;
+  const tried: string[] = [];
   for (let i = 0; i < list.length; i++) {
-    if (i > 0 && Date.now() - started > 35_000) break; // stay inside the server's time limit
+    if (i > 0 && Date.now() - started > 40_000) break; // stay inside the server's time limit
+    const t0 = Date.now();
     try { return await fn(list[i]); } catch (e) {
       last = e;
       if (!retryable(e)) throw e;
-      console.warn(`Gemini ${list[i]} failed (${(e as GeminiError).status}), trying the next model`);
+      tried.push(`${list[i]} ${(e as GeminiError).status} in ${Date.now() - t0}ms: ${(e as Error).message.slice(0, 120)}`);
+      console.warn(`Gemini ${list[i]} failed after ${Date.now() - t0} ms (${(e as GeminiError).status}: ${(e as Error).message.slice(0, 200)}); candidates: ${list.join(", ")}`);
       await new Promise((r) => setTimeout(r, 400));
     }
   }
-  throw last;
+  throw new GeminiError((last as GeminiError).status, tried.join(" | "));
 }
 
 type Msg = { role: "user" | "assistant"; content: string };
@@ -76,7 +86,7 @@ export async function geminiStream(system: string, messages: Msg[], onText: (t: 
   const res = await withFallback((model) => call(`models/${model}:streamGenerateContent?alt=sse`, {
     method: "POST",
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: contents(messages), generationConfig: { maxOutputTokens: 8192 } }),
-  }, 20_000));
+  }, 15_000));
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buf = "", finish = "", blocked = "";
@@ -108,7 +118,7 @@ export async function geminiJson<T>(system: string, text: string, schemaHint: st
       contents: [{ role: "user", parts: [{ text }] }],
       generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 },
     }),
-  }, 25_000));
+  }, 20_000));
   const out = await res.json() as Chunk;
   const txt = out.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   if (!txt) throw new Error("The assistant declined this request.");

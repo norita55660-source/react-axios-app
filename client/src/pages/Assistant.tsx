@@ -212,7 +212,7 @@ export default function Assistant() {
             </div>
           ))}
         </aside>
-        <div className="glass flex min-h-[60vh] flex-col">
+        <div className="glass flex min-h-[60vh] min-w-0 flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 xl:hidden">
             <select className="max-w-[60%] truncate bg-transparent text-sm" value={active ?? ""} onChange={(e) => setThread(e.target.value)} aria-label="Conversation">{threads.map(([t, m]) => <option key={t} value={t}>{m[0].title}</option>)}{active && !threads.some(([t]) => t === active) && <option value={active}>New chat</option>}</select>
             <button className="btn-ghost py-1 text-xs" onClick={newChat}><MessageSquarePlus size={14} />New</button>
@@ -227,14 +227,14 @@ export default function Assistant() {
             )}
             {shown.map((m) => (
               <div key={m.id} className={cx("flex", m.data.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cx("max-w-[85%] rounded-3xl px-4 py-3", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <><Markdown text={m.data.content} /><AddedList msg={m} /></>}</div>
+                <div className={cx("min-w-0 max-w-[85%] rounded-3xl px-4 py-3 [overflow-wrap:anywhere]", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <><Markdown text={m.data.content} /><AddedList msg={m} /></>}</div>
               </div>
             ))}
-            {streaming !== null && <div className="flex"><div className="glass-inset max-w-[85%] rounded-3xl px-4 py-3">{streaming ? <Markdown text={streaming} /> : <Spinner className="h-4 w-4" />}</div></div>}
+            {streaming !== null && <div className="flex"><div className="glass-inset min-w-0 max-w-[85%] rounded-3xl px-4 py-3 [overflow-wrap:anywhere]">{streaming ? <Markdown text={streaming} /> : <Spinner className="h-4 w-4" />}</div></div>}
             <div ref={end} />
           </div>
           <form className="flex items-end gap-2 border-t border-white/10 p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-            <textarea className="input max-h-40 min-h-[44px] flex-1 resize-none" rows={1} placeholder="Ask, or say what to add: “zid sport ghedda 18h”…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
+            <textarea className="input max-h-40 min-h-[44px] min-w-0 flex-1 resize-none [overflow-wrap:anywhere]" rows={1} placeholder="Ask, or say what to add: “zid sport ghedda 18h”…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
             <MicButton disabled={!status || streaming !== null} onText={setInput} />
             {streaming !== null ? <button type="button" className="btn-ghost h-11" onClick={() => abort.current?.abort()} aria-label="Stop"><Square size={15} /></button>
               : <button className="btn-primary h-11" disabled={!input.trim() || !status} aria-label="Send"><Send size={15} /></button>}

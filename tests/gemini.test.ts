@@ -18,11 +18,12 @@ before(async () => {
       seen.push({ path: req.url!, key: req.headers["x-goog-api-key"] as string, body: raw ? JSON.parse(raw) : undefined });
       if (req.url!.startsWith("/models?")) return res.end(JSON.stringify({ models: [
         { name: "models/gemini-2.0-flash", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
         { name: "models/gemini-9.5-flash", supportedGenerationMethods: ["generateContent"] },
         { name: "models/gemini-9.9-flash-lite", supportedGenerationMethods: ["generateContent"] },
         { name: "models/gemini-9.5-pro", supportedGenerationMethods: ["generateContent"] },
       ] }));
-      if (overloaded && req.url!.includes("gemini-9.5-flash:")) { res.statusCode = 503; return res.end(JSON.stringify({ error: { message: "The model is overloaded." } })); }
+      if (overloaded && req.url!.includes("gemini-2.5-flash:")) { res.statusCode = 503; return res.end(JSON.stringify({ error: { message: "The model is overloaded." } })); }
       if (req.url!.includes(":streamGenerateContent")) {
         res.setHeader("Content-Type", "text/event-stream");
         res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Safi, " }] } }] })}\r\n\r\n`);
@@ -43,7 +44,7 @@ test("Gemini: status, streamed chat and auto-add extraction", async () => {
   const reg = await fetch(`${BASE}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "g@test.dev", password: "password123" }) });
   const Cookie = reg.headers.get("set-cookie")!.split(";")[0];
   const status = await (await fetch(`${BASE}/ai/status`, { headers: { Cookie } })).json();
-  assert.deepEqual(status, { configured: true, provider: "gemini", model: "gemini-9.5-flash" }); // newest stable flash, not lite/pro
+  assert.deepEqual(status, { configured: true, provider: "gemini", model: "gemini-2.5-flash" }); // free-tier flash first, not lite/pro
 
   const chat = await fetch(`${BASE}/ai/chat`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-18", messages: [{ role: "user", content: "zid sport ghedda 18h" }] }) });
   const sse = await chat.text();
@@ -68,7 +69,7 @@ test("Gemini: an overloaded model falls back to the next one", async () => {
     const text = (await chat.text()).split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)).text ?? "").join("");
     assert.equal(text, "Safi, zedt sport.");
     const tried = seen.filter((s) => s.path.includes(":streamGenerateContent")).map((s) => s.path.split("/")[2].split(":")[0]);
-    assert.deepEqual(tried, ["gemini-9.5-flash", "gemini-2.0-flash"]);
+    assert.deepEqual(tried, ["gemini-2.5-flash", "gemini-9.5-flash"]);
     const sort = await fetch(`${BASE}/ai/sort`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-18", weekday: "Friday", text: "zid sport", mode: "act" }) });
     assert.equal(sort.status, 200);
   } finally { overloaded = false; }
