@@ -2,17 +2,47 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#14061f" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Life OS" />
+    <meta name="application-name" content="My Life OS" />
+    <meta name="format-detection" content="telephone=no" />
     <meta name="description" content="My Life OS — plan your life, build your future, become your best self." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1320x2868.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1290x2796.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1206x2622.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1179x2556.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1170x2532.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1284x2778.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1125x2436.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/splash/splash-1242x2688.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/splash-828x1792.jpg" />
+    <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="/splash/splash-750x1334.jpg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>My Life OS</title>
     <meta name="claude:search" content="A personal life planner with a dark purple and neon pink glass look. You plan your day and week, tick off habits, routines, prayers and supplements, track goals, studies, money and journal entries, and ask an AI assistant to plan your day. Similar to a digital bullet journal or life dashboard." />
+    <style>
+      html, body { background: #0d0418; }
+      #splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+        background: radial-gradient(70vw 50vh at 80% 0%, rgba(255,60,190,.28), transparent 60%), radial-gradient(70vw 50vh at 0% 40%, rgba(120,60,255,.3), transparent 60%), linear-gradient(180deg, #1a082c, #0d0418);
+        font-family: -apple-system, system-ui, sans-serif; transition: opacity .45s ease, visibility .45s; }
+      #splash img { width: min(30vw, 132px); height: min(30vw, 132px); border-radius: 22%; box-shadow: 0 20px 60px -10px rgba(255,79,200,.55); animation: splash-pulse 1.6s ease-in-out infinite; }
+      #splash b { color: #fff; font-size: min(7vw, 30px); letter-spacing: -.02em; }
+      #splash span { color: rgba(246,196,255,.7); font-size: min(3.6vw, 14px); letter-spacing: .2em; text-transform: uppercase; }
+      #splash.hide { opacity: 0; visibility: hidden; }
+      @keyframes splash-pulse { 50% { transform: scale(1.05); } }
+      @media (prefers-reduced-motion: reduce) { #splash img { animation: none; } }
+    </style>
   </head>
   <body>
+    <div id="splash" aria-hidden="true"><img src="/icon-192.png" alt="" /><b>My Life OS</b><span>Plan · Grow · Become</span></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -32,3 +32,16 @@ createRoot(document.getElementById("root")!).render(
       : <BrowserRouter><App /></BrowserRouter>}
   </StrictMode>,
 );
+
+// Native-app feel: hide the launch screen once the app has painted, and stop pinch / double-tap zoom
+// (iOS Safari ignores user-scalable=no, so the gesture events are cancelled here as well).
+const started = performance.now();
+requestAnimationFrame(() => setTimeout(() => {
+  const s = document.getElementById("splash");
+  if (!s) return;
+  s.classList.add("hide");
+  setTimeout(() => s.remove(), 600);
+}, Math.max(0, 450 - (performance.now() - started))));
+for (const ev of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+if (matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone) document.documentElement.dataset.standalone = "1";

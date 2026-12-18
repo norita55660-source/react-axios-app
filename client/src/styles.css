@@ -25,6 +25,19 @@
 }
 
 html, body, #root { height: 100%; }
+html {
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  touch-action: manipulation;          /* no double-tap zoom */
+  overscroll-behavior-y: none;         /* no rubber-band of the whole page */
+}
+body { overflow-x: hidden; min-height: 100dvh; }
+/* iOS zooms into any field under 16px: keep fields at 16px on phones */
+@media (max-width: 768px) {
+  input, textarea, select, .input { font-size: 16px !important; }
+}
+/* Installed (Home Screen) app: no text-selection callouts on UI chrome */
+[data-standalone="1"] button, [data-standalone="1"] a, [data-standalone="1"] nav { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+img { -webkit-user-drag: none; }
 body {
   @apply bg-ink-950 text-white font-sans antialiased;
   background-image:
