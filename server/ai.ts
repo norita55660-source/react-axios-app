@@ -68,13 +68,24 @@ export async function buildContext(userId: string, today: string): Promise<strin
 const SYSTEM = `You are the personal assistant inside "My Life OS", a life planner. You help the user plan days and weeks, prioritise, organise studies, plan goals, reflect and optimise their schedule.
 Ground every answer in the planner snapshot you are given; when something is not in it, say so rather than inventing it. Be warm, concise and practical. Use short headings and bullet lists when planning. Times are 24h local time.
 Never prescribe supplements or medication or invent dosages; for health questions, suggest talking to a professional.
-The app itself adds to the planner every task, event, habit or note the user explicitly asks for in their latest message, and shows them what it added. So when they ask to add, schedule or remember something, confirm it in one short sentence (what and when) and never say you cannot add things. Do not claim to add things they did not ask for.
-Reply in the language the user writes in (Moroccan Darija, Arabic, French or English).`;
+The app itself adds to the planner what the user explicitly asks for in their latest message (tasks, events, workouts, habits, notes) and shows them what it added. You are told below exactly what it added. Confirm only those items, in one short sentence (what and when). Never say something was added if it is not in that list: if the user asked to add something that is missing from it, say plainly that it was not added and ask them to say it again more precisely (or use the + button).
+Always reply in the language and script of the user's latest message: Moroccan Darija written in Latin letters (e.g. "zid", "ghedda", "bghit") gets a reply in Darija with Latin letters, Arabic script gets Arabic, French gets French, English gets English.`;
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
-export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void) {
-  const context = await buildContext(userId, today);
+export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void, added?: string[] | null) {
+  const context = await buildContext(userId, today)
+    + (added === undefined || added === null ? "" : (added.length
+      ? `\n\nAdded to the planner by the app for the latest message:${added.map((a) => `\n- ${a}`).join("")}\n(The app added these just now, because of this message; that is why they already appear in the snapshot above. Confirm them to the user as added now.)`
+      : `\n\nAdded to the planner by the app for the latest message: nothing.`));
+  // Also attach the add report to the latest message itself, where the model weighs it most.
+  if (added && messages.length) {
+    const last = messages[messages.length - 1];
+    const note = added.length
+      ? `[Note from the app, not written by the user: because of this message the app has JUST NOW added: ${added.join("; ")}. These are new, not old. Confirm them as added.]`
+      : `[Note from the app, not written by the user: nothing was added to the planner for this message.]`;
+    messages = [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${note}` }];
+  }
   if (aiProvider() === "gemini") return geminiStream(`${SYSTEM}\n\nPlanner snapshot:\n${context}`, messages.slice(-30), onText);
   const stream = getClient().beta.messages.stream({
     model: AI_MODEL,
@@ -94,7 +105,7 @@ export async function streamChat(userId: string, today: string, messages: ChatMe
 }
 
 export const SortedItem = z.object({
-  kind: z.enum(["task", "event", "habit", "note"]),
+  kind: z.enum(["task", "event", "workout", "habit", "note"]),
   title: z.string().min(1),
   date: z.string().nullable(),
   time: z.string().nullable(),
@@ -102,6 +113,7 @@ export const SortedItem = z.object({
   repeat: z.enum(["none", "daily", "weekly", "weekdays"]),
   category: z.enum(["work", "study", "sport", "family", "social", "self", "health", "other"]),
   priority: z.enum(["high", "medium", "low"]).nullable(),
+  duration: z.number().int().positive().max(1440).nullable().optional(),
 });
 const SortResult = z.object({ items: z.array(SortedItem) });
 // Gemini's JSON mode doesn't enforce the schema: fill missing optional fields before validating.
@@ -117,13 +129,14 @@ const SORT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["kind", "title", "date", "time", "end", "repeat", "category", "priority"],
+        required: ["kind", "title", "date", "time", "end", "duration", "repeat", "category", "priority"],
         properties: {
-          kind: { type: "string", enum: ["task", "event", "habit", "note"] },
+          kind: { type: "string", enum: ["task", "event", "workout", "habit", "note"] },
           title: { type: "string" },
           date: { type: ["string", "null"], description: "YYYY-MM-DD" },
           time: { type: ["string", "null"], description: "HH:MM 24h start" },
           end: { type: ["string", "null"], description: "HH:MM 24h end" },
+          duration: { type: ["integer", "null"], description: "minutes, workouts only" },
           repeat: { type: "string", enum: ["none", "daily", "weekly", "weekdays"] },
           category: { type: "string", enum: ["work", "study", "sport", "family", "social", "self", "health", "other"] },
           priority: { type: ["string", "null"], enum: ["high", "medium", "low", null] },
@@ -134,14 +147,25 @@ const SORT_SCHEMA = {
 };
 
 /** Turn a free-form brain dump (or a planning request) into structured planner items. */
-export const ACT_INSTRUCTIONS = `Read the user's chat message and extract ONLY the things they explicitly ask to add, schedule, plan, remember or track (for example "add", "remind me", "I have a meeting tomorrow at 3", "zid", "ajoute", "ذكرني", "عندي موعد"). Questions, feelings and requests for advice are not items. If nothing should be added, return {"items":[]}. Anything with a day and time is an "event"; to-dos are "task" (due date in "date" if mentioned); repeating routines are "habit"; ideas to keep are "note". Resolve relative dates against today. Keep titles short, in the user's language.`;
+export const ACT_INSTRUCTIONS = `Read the user's chat message and extract ONLY the things they explicitly ask to add, schedule, plan, remember or track (for example "add", "remind me", "I have a meeting tomorrow at 3", "zid", "ajoute", "ذكرني", "عندي موعد"). Questions, feelings and requests for advice are not items. If nothing should be added, return {"items":[]}. Gym sessions, sport, training, running, yoga, pilates and other workouts are "workout" (date, optional time, duration in minutes if said; category "sport"). Anything else with a day and time is an "event"; to-dos are "task" (due date in "date" if mentioned); repeating routines are "habit"; ideas to keep are "note". Resolve relative dates against today. Keep titles short, in the user's language.`;
+
+/** The next days spelled out, so "tomorrow" / "ghedda" / "demain" / "غدا" / "lundi" never land on the wrong date. */
+function dateTable(today: string) {
+  const base = new Date(`${today}T12:00:00Z`);
+  const rows = Array.from({ length: 8 }, (_, i) => {
+    const d = new Date(base.getTime() + i * 86_400_000);
+    const iso = d.toISOString().slice(0, 10), name = d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+    return `${iso} = ${name}${i === 0 ? " (today; lyoum, aujourd'hui, اليوم)" : i === 1 ? " (tomorrow; ghedda/ghda, demain, غدا)" : i === 2 ? " (day after tomorrow; ba3d ghedda, après-demain, بعد غدا)" : ""}`;
+  });
+  return `Dates to use:\n${rows.join("\n")}\n`;
+}
 
 export async function sortBrainDump(userId: string, today: string, weekday: string, text: string, mode: "sort" | "plan" | "act") {
   const instructions = mode === "act" ? ACT_INSTRUCTIONS : mode === "sort"
     ? `Sort each thought from this brain dump into planner items. Anything with a specific day/time is an "event"; to-dos without a time are "task" (put a due date in "date" if one is mentioned); things that repeat ("every day", "3x a week") are "habit" or a repeating event when they have a time; the rest are "note". Resolve relative dates against today. Keep titles short and in the user's language.`
     : `Using the planner snapshot, propose time blocks for the request below. Return "event" items with date, time and end for each block, plus "task" items for anything that should simply be done. Avoid clashing with existing events. Keep it realistic, with breaks.`;
   const snapshot = mode === "plan" ? await buildContext(userId, today) : "";
-  const system = `${instructions}\nToday is ${weekday} ${today}.${snapshot ? `\nPlanner snapshot:\n${snapshot}` : ""}`;
+  const system = `${instructions}\nToday is ${weekday} ${today}.\n${dateTable(today)}${snapshot ? `\nPlanner snapshot:\n${snapshot}` : ""}`;
   if (aiProvider() === "gemini") return (await geminiJson(system, text, JSON.stringify(SORT_SCHEMA), LenientResult)).items;
   const res = await getClient().beta.messages.create({
     model: AI_MODEL,

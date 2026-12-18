@@ -260,13 +260,13 @@ app.get("/api/ai/status", h(async (_req, res) => res.json({ configured: aiConfig
 app.get("/api/ai/models", h(async (_req, res) => res.json(aiProvider() === "gemini" ? await geminiAllModels().catch((e) => ({ error: String(e?.message ?? e) })) : {})));
 app.post("/api/ai/chat", rateLimit(30, 60_000), h(async (req, res) => {
   if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
-  const { today, messages } = Today.extend({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(20000) })).min(1).max(60) }).parse(req.body);
+  const { today, messages, added } = Today.extend({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(20000) })).min(1).max(60), added: z.array(z.string().max(300)).max(50).nullable().optional() }).parse(req.body);
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.flushHeaders();
   const send = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
   try {
-    await streamChat(uidOf(req), today, messages, (text) => send({ text }));
+    await streamChat(uidOf(req), today, messages, (text) => send({ text }), added);
     send({ done: true });
   } catch (e) {
     console.error(e);

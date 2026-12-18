@@ -74,3 +74,15 @@ test("Gemini: an overloaded model falls back to the next one", async () => {
     assert.equal(sort.status, 200);
   } finally { overloaded = false; }
 });
+
+test("Gemini: the reply is told exactly what the app added", async () => {
+  const reg = await fetch(`${BASE}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "g3@test.dev", password: "password123" }) });
+  const Cookie = reg.headers.get("set-cookie")!.split(";")[0];
+  for (const [added, expect] of [[["Workout: Lower body (2026-12-19)"], /Added to the planner by the app[^]*- Workout: Lower body \(2026-12-19\)/], [[], /Added to the planner by the app for the latest message: nothing\./]] as const) {
+    seen.length = 0;
+    await (await fetch(`${BASE}/ai/chat`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-18", messages: [{ role: "user", content: "zid lower body ghedda" }], added }) })).text();
+    const sys = seen.find((s) => s.path.includes(":streamGenerateContent"))!.body.systemInstruction.parts[0].text as string;
+    assert.match(sys, expect);
+    assert.match(sys, /Never say something was added if it is not in that list/);
+  }
+});

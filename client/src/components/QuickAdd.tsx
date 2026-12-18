@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Wand2, Sparkles, X, CalendarDays, ListChecks, Repeat, StickyNote, Mic } from "lucide-react";
+import { Wand2, Sparkles, X, CalendarDays, ListChecks, Repeat, StickyNote, Mic, Dumbbell } from "lucide-react";
 import { parseQuick, type Parsed } from "../lib/parse";
 import { createItems, toast, type NewItem } from "../lib/store";
 import { api } from "../lib/api";
@@ -7,16 +7,17 @@ import { fmtTime, relDay, todayKey, fmt } from "../lib/dates";
 import { CATEGORIES, catColor } from "../lib/recur";
 import { Modal, Spinner, cx } from "./ui";
 
-export type Draft = Omit<Parsed, "kind"> & { kind: "event" | "task" | "habit" | "note"; priority?: string | null };
+export type Draft = Omit<Parsed, "kind"> & { kind: "event" | "task" | "workout" | "habit" | "note"; priority?: string | null; duration?: number | null };
 
 export function toNewItem(d: Draft): NewItem {
   if (d.kind === "event") return { collection: "events", title: d.title, data: { date: d.date ?? todayKey(), time: d.time, end: d.end, repeat: d.repeat, category: d.category, reminder: 10 } };
+  if (d.kind === "workout") return { collection: "workouts", title: d.title, data: { date: d.date ?? todayKey(), time: d.time ?? null, type: "strength", duration: d.duration ?? null, category: "sport" } };
   if (d.kind === "habit") return { collection: "habits", title: d.title, data: { category: d.category, reminder: d.time ?? null } };
   if (d.kind === "note") return { collection: "notes", title: d.title, data: { folder: "Brain dump" } };
   return { collection: "tasks", title: d.title, data: { due: d.date, priority: d.priority ?? null, category: d.category } };
 }
 
-const KIND_ICON = { event: CalendarDays, task: ListChecks, habit: Repeat, note: StickyNote };
+const KIND_ICON = { event: CalendarDays, task: ListChecks, workout: Dumbbell, habit: Repeat, note: StickyNote };
 
 export function DraftChip({ d, onRemove, onKind }: { d: Draft; onRemove?: () => void; onKind?: (k: Draft["kind"]) => void }) {
   const Icon = KIND_ICON[d.kind];
@@ -32,7 +33,7 @@ export function DraftChip({ d, onRemove, onKind }: { d: Draft; onRemove?: () => 
       </div>
       {onKind && (
         <select aria-label="Type" className="rounded-lg bg-white/10 px-2 py-1 text-xs" value={d.kind} onChange={(e) => onKind(e.target.value as Draft["kind"])}>
-          <option value="event">Event</option><option value="task">Task</option><option value="habit">Habit</option><option value="note">Note</option>
+          <option value="event">Event</option><option value="task">Task</option><option value="workout">Workout</option><option value="habit">Habit</option><option value="note">Note</option>
         </select>
       )}
       {onRemove && <button className="btn-icon h-7 w-7" aria-label="Remove" onClick={onRemove}><X size={14} /></button>}

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { PageHeader, Check, cx, Card } from "../components/ui";
 import { useCollection, useSettings, updateItem, createItem, type Item } from "../lib/store";
@@ -36,8 +37,18 @@ export default function Week() {
   const days = range(startOfWeek(anchor, s.weekStart ?? 1), 7);
   const events = useCollection("events", null);
   const tasks = useCollection("tasks", null);
+  const workouts = useCollection("workouts", null);
+  const navigate = useNavigate();
   const [filter, setFilter] = useState<string[]>([]);
-  const occ = useMemo(() => occurrences(events, days[0], days[6]).filter((o) => !filter.length || filter.includes(o.item.data.category ?? "other")), [events, days[0], filter]); // eslint-disable-line
+  // Workouts (from Gym or the assistant) sit in the week next to events; their length comes from "duration".
+  const workoutOcc = useMemo<Occurrence[]>(() => workouts.filter((w) => w.data.date >= days[0] && w.data.date <= days[6]).map((w) => {
+    const t = (w.data.time as string | null) || null;
+    const end = t ? fromMinutes(Math.min(1439, minutes(t)! + (Number(w.data.duration) || 60))) : null;
+    return { item: { ...w, data: { ...w.data, category: w.data.category ?? "sport" } }, date: w.data.date, time: t, end, recurring: false };
+  }), [workouts, days[0]]); // eslint-disable-line
+  const occ = useMemo(() => [...occurrences(events, days[0], days[6]), ...workoutOcc].filter((o) => !filter.length || filter.includes(o.item.data.category ?? "other")), [events, workoutOcc, days[0], filter]); // eslint-disable-line
+  const isWorkout = (o: Occurrence) => o.item.collection === "workouts";
+  const open = (o: Occurrence) => (isWorkout(o) ? navigate("/fitness") : setEdit({ item: o.item, date: o.date }));
   const [edit, setEdit] = useState<{ item?: Item | null; draft?: EventDraft; date?: string } | null>(null);
   const [dump, setDump] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
@@ -57,14 +68,15 @@ export default function Week() {
   const onUp = async (e: React.PointerEvent) => {
     const d = drag.current; drag.current = null; if (!d) return;
     d.el.style.transform = "";
-    if (!d.moved) { setEdit({ item: d.o.item, date: d.o.date }); return; }
+    if (!d.moved) { open(d.o); return; }
     const colW = (grid.current?.getBoundingClientRect().width ?? 700) / 7;
     const dDays = Math.round((e.clientX - d.x) / colW);
     const dMin = Math.round(((e.clientY - d.y) / HOUR) * 60 / 15) * 15;
     const s0 = minutes(d.o.time)!, dur = (minutes(d.o.end) ?? s0 + 60) - s0;
     const ns = Math.max(0, Math.min(24 * 60 - 15, s0 + dMin));
     const date = addDays(d.o.date, dDays), time = fromMinutes(ns), end = fromMinutes(Math.min(1439, ns + dur));
-    if (d.o.recurring) {
+    if (isWorkout(d.o)) await updateItem(d.o.item.id, { data: { date, time } });
+    else if (d.o.recurring) {
       // move this occurrence only: exclude it from the series and create a one-off copy
       await updateItem(d.o.item.id, { data: { exdates: [...(d.o.item.data.exdates ?? []), d.o.date] } });
       await createItem({ collection: "events", title: d.o.item.title, data: { ...d.o.item.data, date, time, end, repeat: "none", exdates: [], until: null } });
@@ -117,7 +129,7 @@ export default function Week() {
               <div className="py-2 pr-2 text-right text-[10px] text-white/40">all-day</div>
               {days.map((d) => (
                 <div key={d} className="min-h-[38px] space-y-1 border-l border-white/[.06] p-1">
-                  {occ.filter((o) => o.date === d && !o.time).map((o) => <button key={o.item.id} onClick={() => setEdit({ item: o.item, date: o.date })} className="block w-full truncate rounded-lg px-2 py-0.5 text-left text-[11px] font-semibold text-ink-950" style={{ background: catColor(o.item.data.category) }}>{o.item.title}</button>)}
+                  {occ.filter((o) => o.date === d && !o.time).map((o) => <button key={o.item.id} onClick={() => open(o)} className="block w-full truncate rounded-lg px-2 py-0.5 text-left text-[11px] font-semibold text-ink-950" style={{ background: catColor(o.item.data.category) }}>{o.item.title}</button>)}
                   {tasks.filter((t) => t.data.due === d).map((t) => <div key={t.id} className="flex items-center gap-1.5 rounded-lg bg-white/[.07] px-1.5 py-0.5"><Check size={13} checked={t.done} onChange={(v) => updateItem(t.id, { done: v })} label={t.title} /><span className={cx("truncate text-[11px]", t.done && "line-through opacity-50")}>{t.title}</span></div>)}
                 </div>
               ))}
@@ -131,10 +143,10 @@ export default function Week() {
                     {d === today && nowMinutes() >= startHour * 60 && <div className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-accent shadow-glow" style={{ top: ((nowMinutes() - startHour * 60) / 60) * HOUR }}><span className="absolute -left-1 -top-1 h-2.5 w-2.5 rounded-full bg-accent" /></div>}
                     {layout(occ.filter((o) => o.date === d), startHour).map((o) => (
                       <div key={o.item.id + o.date} onPointerDown={(e) => onDown(e, o)} onClick={(e) => e.stopPropagation()} role="button" tabIndex={0} aria-label={`${o.item.title} ${fmtTime(o.time)}`}
-                        onKeyDown={(e) => e.key === "Enter" && setEdit({ item: o.item, date: o.date })}
+                        onKeyDown={(e) => e.key === "Enter" && open(o)}
                         className="absolute z-[5] cursor-grab touch-none select-none overflow-hidden rounded-xl border border-white/30 px-2 py-1 text-ink-950 shadow-lg transition-shadow hover:shadow-glow active:cursor-grabbing"
                         style={{ top: o.top, height: Math.max(22, o.height - 2), left: `calc(${(o.col / o.cols) * 100}% + 2px)`, width: `calc(${100 / o.cols}% - 4px)`, background: `linear-gradient(160deg, ${catColor(o.item.data.category)}, ${catColor(o.item.data.category)}cc)` }}>
-                        <div className="truncate text-[12px] font-bold leading-tight">{o.item.title}</div>
+                        <div className="truncate text-[12px] font-bold leading-tight">{isWorkout(o) ? "🏋 " : ""}{o.item.title}</div>
                         {o.height > 32 && <div className="truncate text-[10px] font-medium opacity-75">{fmtTime(o.time)}{o.end ? ` – ${fmtTime(o.end)}` : ""}{o.recurring ? " · ↻" : ""}</div>}
                       </div>
                     ))}

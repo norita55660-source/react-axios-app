@@ -35,10 +35,10 @@ function Markdown({ text }: { text: string }) {
   return <div className="text-sm leading-relaxed">{blocks}</div>;
 }
 
-async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal) {
+async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal, added: string[] | null) {
   const today = todayKey();
   if (IS_ARTIFACT) { const { artifactChat } = await import("../lib/artifactBackend"); return artifactChat(messages, onText, signal, today); }
-  const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages }), signal });
+  const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages, added }), signal });
   if (!res.ok || !res.body) { let m = res.statusText; try { m = (await res.json()).error ?? m; } catch { /* */ } throw new Error(m); }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
   for (;;) {
@@ -56,7 +56,7 @@ async function streamChat(messages: { role: string; content: string }[], onText:
 }
 
 type Added = { id: string; title: string; collection: string; when?: string | null };
-const KIND_LABEL: Record<string, string> = { tasks: "Task", events: "Event", habits: "Habit", notes: "Note" };
+const KIND_LABEL: Record<string, string> = { tasks: "Task", events: "Event", workouts: "Workout", habits: "Habit", notes: "Note" };
 
 /** Items the user explicitly asked for in this message, added to the planner straight away. */
 async function autoAdd(text: string, signal: AbortSignal): Promise<Added[]> {
@@ -170,13 +170,16 @@ export default function Assistant() {
     // Never spin forever: give up after 70 s (Stop cancels at once).
     const limit = setTimeout(() => ctrl.abort(new DOMException("timeout", "TimeoutError")), 70_000);
     let out = "";
-    // In parallel with the answer: add whatever the message explicitly asks for.
+    // First add whatever the message explicitly asks for, then tell the AI exactly what was added
+    // (or that adding failed), so its reply never claims something that isn't in the planner.
     const adding = autoAdd(content, ctrl.signal).catch((e) => {
       if (!ctrl.signal.aborted) toast(`Couldn't add to your planner: ${e instanceof Error ? e.message : "AI failed"}`, "error");
       return [] as Added[];
     });
     try {
-      await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal);
+      const done = await adding;
+      const report = done.map((a) => `${KIND_LABEL[a.collection] ?? a.collection}: ${a.title}${a.when ? ` (${a.when})` : ""}`);
+      await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal, report);
     } catch (e) {
       if (ctrl.signal.reason instanceof DOMException && ctrl.signal.reason.name === "TimeoutError") toast("The AI took too long. Try again in a minute.", "error");
       else if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
