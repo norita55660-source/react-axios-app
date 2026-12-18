@@ -129,6 +129,10 @@ Every query is scoped to the signed-in user, and parent ownership is checked whe
 
 ---
 
+## Deploy on Render
+
+`render.yaml` is a Render Blueprint. On render.com: **New → Blueprint**, pick this repository, then fill `ANTHROPIC_API_KEY` (optional, enables the AI features) and apply. It creates one web service on the *starter* plan with a 1 GB disk mounted at `/var/data` for the SQLite database and uploads; `JWT_SECRET` is generated for you. The free plan has no persistent disk, so data would be lost on every restart: don't use it for real data.
+
 ## Testing
 
 - `npm test` runs 21 tests:

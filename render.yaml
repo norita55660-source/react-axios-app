@@ -1,0 +1,25 @@
+# Render Blueprint: one web service + a persistent disk for the SQLite database and uploads.
+# Render's free plan has no disk (data would be wiped on every restart), so this uses "starter".
+services:
+  - type: web
+    name: my-life-os
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FORCE_SECURE_COOKIES
+        value: "1"
+      - key: ANTHROPIC_API_KEY
+        sync: false
