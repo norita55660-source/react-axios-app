@@ -7,7 +7,8 @@ import { z } from "zod";
 import Anthropic from "@anthropic-ai/sdk";
 import { db, stmt, migrate } from "./db.js";
 import { requireAuth, setSession, clearSession, rateLimit, loadSecret, type AuthedRequest } from "./auth.js";
-import { aiConfigured, AI_MODEL, streamChat, sortBrainDump } from "./ai.js";
+import { aiConfigured, aiProvider, aiModel, streamChat, sortBrainDump } from "./ai.js";
+import { GeminiError } from "./gemini.js";
 
 /** Resolves once the database is migrated and the session secret is loaded; retried on the next request if it failed. */
 let init: Promise<void> | null = null;
@@ -246,12 +247,13 @@ const aiError = (res: express.Response, e: unknown) => {
   if (e instanceof Anthropic.AuthenticationError) return res.status(502).json({ error: "The AI key on the server is invalid." });
   if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "The AI is busy, try again in a moment." });
   if (e instanceof Anthropic.APIError) return res.status(502).json({ error: `AI error (${e.status ?? "network"}).` });
+  if (e instanceof GeminiError) return res.status(e.status === 429 ? 429 : 502).json({ error: e.status === 429 ? "The AI is busy or the free quota is used up, try again later." : e.status === 400 || e.status === 403 ? "The AI key on the server is invalid." : `AI error (${e.status}).` });
   if (e instanceof z.ZodError) return res.status(502).json({ error: "AI returned an unexpected format, please retry." });
   return res.status(502).json({ error: e instanceof Error ? e.message : "AI request failed" });
 };
-app.get("/api/ai/status", (_req, res) => res.json({ configured: aiConfigured(), model: aiConfigured() ? AI_MODEL : null }));
+app.get("/api/ai/status", h(async (_req, res) => res.json({ configured: aiConfigured(), provider: aiProvider(), model: await aiModel() })));
 app.post("/api/ai/chat", rateLimit(30, 60_000), h(async (req, res) => {
-  if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set ANTHROPIC_API_KEY)." });
+  if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
   const { today, messages } = Today.extend({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(20000) })).min(1).max(60) }).parse(req.body);
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -262,13 +264,13 @@ app.post("/api/ai/chat", rateLimit(30, 60_000), h(async (req, res) => {
     send({ done: true });
   } catch (e) {
     console.error(e);
-    send({ error: e instanceof Anthropic.APIError ? `AI error (${e.status ?? "network"})` : "AI request failed" });
+    send({ error: e instanceof GeminiError && e.status === 429 ? "The AI is busy or the free quota is used up, try again later." : e instanceof Anthropic.APIError || e instanceof GeminiError ? `AI error (${e.status ?? "network"})` : "AI request failed" });
   }
   res.end();
 }));
 app.post("/api/ai/sort", rateLimit(20, 60_000), h(async (req, res) => {
-  if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set ANTHROPIC_API_KEY)." });
-  const { today, weekday, text, mode } = Today.extend({ text: z.string().min(1).max(8000), mode: z.enum(["sort", "plan"]).default("sort") }).parse(req.body);
+  if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
+  const { today, weekday, text, mode } = Today.extend({ text: z.string().min(1).max(8000), mode: z.enum(["sort", "plan", "act"]).default("sort") }).parse(req.body);
   try { res.json({ items: await sortBrainDump(uidOf(req), today, weekday, text, mode) }); } catch (e) { console.error(e); aiError(res, e); }
 }));
 

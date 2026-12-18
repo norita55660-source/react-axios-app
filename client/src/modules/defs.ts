@@ -179,7 +179,7 @@ export const MODULES: ModuleDef[] = [
       { id: "memories", label: "Memories", item: "memory", mode: "cards", sortBy: "date", fields: [date(), { key: "image", label: "Photo", type: "image" }, { key: "people", label: "With", type: "tags" }, { key: "place", label: "Place", type: "text" }, { key: "story", label: "Story", type: "textarea" }] },
     ],
   },
-  { id: "assistant", label: "AI Assistant", icon: Bot, group: "System", tagline: "Plan smarter with Claude" },
+  { id: "assistant", label: "AI Assistant", icon: Bot, group: "System", tagline: "Plan smarter with AI" },
   { id: "analytics", label: "Analytics", icon: BarChart3, group: "System", tagline: "Your progress in numbers" },
   { id: "settings", label: "Settings", icon: Settings, group: "System", tagline: "Make it yours" },
 ];

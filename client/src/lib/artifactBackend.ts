@@ -112,7 +112,8 @@ export function planContext(today: string) {
 
 const SYSTEM = `You are the personal assistant inside "My Life OS", a life planner. You help the user plan days and weeks, prioritise, organise studies, plan goals, reflect and optimise their schedule.
 Ground every answer in the planner snapshot you are given; when something is not in it, say so rather than inventing it. Be warm, concise and practical. Reply in the language the user writes in (including Moroccan Darija). Use short headings and bullet lists when planning. Times are 24h local time.
-Never prescribe supplements or medication or invent dosages; for health questions, suggest talking to a professional.`;
+Never prescribe supplements or medication or invent dosages; for health questions, suggest talking to a professional.
+The app itself adds to the planner every task, event, habit or note the user explicitly asks for in their latest message, and shows them what it added. So when they ask to add, schedule or remember something, confirm it in one short sentence (what and when) and never say you cannot add things. Do not claim to add things they did not ask for.`;
 
 export async function aiAvailable() { try { return !!(await withTimeout(use("sample"), 20000, "")); } catch { return false; } }
 
@@ -133,11 +134,13 @@ export async function artifactChat(messages: { role: string; content: string }[]
   }
 }
 
+const ACT = `Read the user's chat message and extract ONLY the things they explicitly ask to add, schedule, plan, remember or track (for example "add", "remind me", "I have a meeting tomorrow at 3", "zid", "ajoute", "ذكرني", "عندي موعد"). Questions, feelings and requests for advice are not items. If nothing should be added, return {"items":[]}. Anything with a day and time is an "event"; to-dos are "task" (due date in "date" if mentioned); repeating routines are "habit"; ideas to keep are "note". Resolve relative dates against today. Keep titles short, in the user's language.`;
+
 async function aiSort(body: any) {
   const sample = await use("sample");
   if (!sample) throw new ApiError(503, "Claude isn't available in this view.");
-  const mode = body.mode === "plan" ? "plan" : "sort";
-  const instructions = mode === "sort"
+  const mode = body.mode === "plan" ? "plan" : body.mode === "act" ? "act" : "sort";
+  const instructions = mode === "act" ? ACT : mode === "sort"
     ? `Sort each thought from this brain dump into planner items. Anything with a specific day/time is an "event"; to-dos without a time are "task" (put a due date in "date" if one is mentioned); things that repeat ("every day", "3x a week") are "habit" or a repeating event when they have a time; the rest are "note". Resolve relative dates against today. Keep titles short and in the user's language.`
     : `Using the planner snapshot, propose time blocks for the request below. Return "event" items with date, time and end for each block, plus "task" items for anything that should simply be done. Avoid clashing with existing events. Keep it realistic, with breaks.`;
   const prompt = `${instructions}

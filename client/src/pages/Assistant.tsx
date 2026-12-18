@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wand2 } from "lucide-react";
+import { Bot, Check, Mic, MicOff, MessageSquarePlus, Send, Sparkles, Square, Trash2, Undo2, Wand2 } from "lucide-react";
 import { PageHeader, Card, Spinner, cx, Empty } from "../components/ui";
-import { useCollection, createItem, createItems, deleteItem, toast, type Item } from "../lib/store";
+import { useCollection, createItem, createItems, deleteItem, updateItem, toast, type Item } from "../lib/store";
 import { api, IS_ARTIFACT } from "../lib/api";
 import { todayKey, fmt } from "../lib/dates";
 import { DraftChip, toNewItem, type Draft } from "../components/QuickAdd";
 
 const SUGGESTIONS = [
+  "Add gym tomorrow at 18:00 and buy groceries",
   "What should I focus on today?",
   "Make me a revision plan for my next exam.",
   "How consistent have my habits been this week?",
@@ -54,6 +55,61 @@ async function streamChat(messages: { role: string; content: string }[], onText:
   }
 }
 
+type Added = { id: string; title: string; collection: string; when?: string | null };
+const KIND_LABEL: Record<string, string> = { tasks: "Task", events: "Event", habits: "Habit", notes: "Note" };
+
+/** Items the user explicitly asked for in this message, added to the planner straight away. */
+async function autoAdd(text: string): Promise<Added[]> {
+  const today = todayKey();
+  const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text, today, weekday: fmt(today, { weekday: "long" }), mode: "act" } });
+  if (!items.length) return [];
+  const created = await createItems(items.map((d) => toNewItem({ ...d, repeat: d.repeat ?? "none" })));
+  return created.map((it) => ({ id: it.id, title: it.title, collection: it.collection, when: [it.data.date ?? it.data.due, it.data.time].filter(Boolean).join(" ") || null }));
+}
+
+function AddedList({ msg }: { msg: Item }) {
+  const added = (msg.data.added ?? []) as Added[];
+  if (!added.length) return null;
+  const undo = async () => {
+    for (const a of added) await deleteItem(a.id, { undo: false });
+    await updateItem(msg.id, { data: { added: [] } });
+    toast("Removed from your planner");
+  };
+  return (
+    <div className="mt-2 rounded-2xl border border-emerald-300/25 bg-emerald-400/10 p-2.5 text-xs">
+      <div className="mb-1 flex items-center justify-between gap-2"><span className="font-semibold text-emerald-200"><Check size={12} className="inline" /> Added to your planner</span><button className="flex items-center gap-1 text-white/60 hover:text-white" onClick={undo}><Undo2 size={12} />Undo</button></div>
+      <ul className="space-y-0.5">{added.map((a) => <li key={a.id}>{a.title} <span className="text-white/45">· {KIND_LABEL[a.collection] ?? a.collection}{a.when ? ` · ${a.when}` : ""}</span></li>)}</ul>
+    </div>
+  );
+}
+
+const SPEECH_LANGS = [["ar-MA", "Darija"], ["fr-FR", "Français"], ["en-US", "English"]] as const;
+type Recognition = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null; onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null };
+const SpeechCtor = (): (new () => Recognition) | null => { const w = window as unknown as Record<string, unknown>; return (w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null) as (new () => Recognition) | null; };
+
+/** Talk instead of typing: the browser turns speech into text in the message box. */
+function MicButton({ onText, disabled }: { onText: (t: string) => void; disabled?: boolean }) {
+  const [on, setOn] = useState(false);
+  const [lang, setLang] = useState<string>(() => { try { return localStorage.getItem("lifeos.speechLang") ?? "ar-MA"; } catch { return "ar-MA"; } });
+  const rec = useRef<Recognition | null>(null);
+  const Ctor = SpeechCtor();
+  if (!Ctor) return null;
+  const toggle = () => {
+    if (on) { rec.current?.stop(); return; }
+    const r = new Ctor(); r.lang = lang; r.interimResults = true; r.continuous = false;
+    r.onresult = (e) => onText(Array.from(e.results).map((x) => x[0].transcript).join(" "));
+    r.onend = () => setOn(false);
+    r.onerror = (e) => { setOn(false); if (e.error === "not-allowed") toast("Allow the microphone for this site to talk to the assistant", "error"); };
+    rec.current = r; setOn(true); r.start();
+  };
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <button type="button" className={cx("btn-ghost h-11", on && "animate-pulse border-rose-300/60 bg-rose-400/20")} onClick={toggle} disabled={disabled} aria-label={on ? "Stop listening" : "Talk"}>{on ? <MicOff size={15} /> : <Mic size={15} />}</button>
+      <select className="bg-transparent text-[10px] text-white/50" value={lang} aria-label="Speech language" onChange={(e) => { setLang(e.target.value); try { localStorage.setItem("lifeos.speechLang", e.target.value); } catch { /* */ } }}>{SPEECH_LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+    </div>
+  );
+}
+
 function PlanMyDay() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,7 +126,7 @@ function PlanMyDay() {
     <Card title="Plan my day" icon={<Wand2 size={13} />}>
       {!drafts ? (
         <>
-          <p className="mb-2 text-sm text-white/60">Claude reads your planner and proposes time blocks. Nothing is added until you confirm.</p>
+          <p className="mb-2 text-sm text-white/60">The assistant reads your planner and proposes time blocks. Nothing is added until you confirm.</p>
           <textarea className="input min-h-[70px]" placeholder="Optional: “gym after class, I'm tired, finish the report”" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Extra context" />
           <button className="btn-primary mt-3 w-full" disabled={busy} onClick={run}>{busy ? <Spinner className="h-4 w-4 text-white" /> : <Sparkles size={15} />}Propose a plan</button>
         </>
@@ -86,7 +142,7 @@ function PlanMyDay() {
 
 export default function Assistant() {
   const all = useCollection("ai_messages", null);
-  const [status, setStatus] = useState<{ configured: boolean; model: string | null } | null>(null);
+  const [status, setStatus] = useState<{ configured: boolean; model: string | null; provider?: string | null } | null>(null);
   const threads = useMemo(() => {
     const m = new Map<string, Item[]>();
     for (const x of [...all].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.position - b.position)) { const t = x.data.thread ?? "default"; m.set(t, [...(m.get(t) ?? []), x]); }
@@ -99,7 +155,8 @@ export default function Assistant() {
   const [streaming, setStreaming] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { api<{ configured: boolean; model: string | null }>("/ai/status").then(setStatus).catch(() => setStatus({ configured: false, model: null })); }, []);
+  useEffect(() => { api<{ configured: boolean; model: string | null; provider?: string | null }>("/ai/status").then(setStatus).catch(() => setStatus({ configured: false, model: null })); }, []);
+  const aiName = IS_ARTIFACT || status?.provider !== "gemini" ? "Claude" : "Gemini";
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs.length, streaming]);
 
   const send = async (text: string) => {
@@ -111,13 +168,17 @@ export default function Assistant() {
     const userSaved = createItem({ collection: "ai_messages", title: content.slice(0, 80), data: { role: "user", content, thread: t } });
     const ctrl = new AbortController(); abort.current = ctrl;
     let out = "";
+    // In parallel with the answer: add whatever the message explicitly asks for.
+    const adding = autoAdd(content).catch(() => [] as Added[]);
     try {
       await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal);
     } catch (e) {
       if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
     } finally {
       await userSaved;
-      if (out.trim()) await createItem({ collection: "ai_messages", title: out.slice(0, 80), data: { role: "assistant", content: out, thread: t } });
+      const added = await adding;
+      if (added.length) toast(`Added ${added.length} item(s) to your planner`);
+      if (out.trim() || added.length) await createItem({ collection: "ai_messages", title: (out || "Added to planner").slice(0, 80), data: { role: "assistant", content: out || "Done.", thread: t, added } });
       setStreaming(null); abort.current = null;
     }
   };
@@ -126,14 +187,14 @@ export default function Assistant() {
 
   if (status && !status.configured) return (
     <div>
-      <PageHeader eyebrow="AI Assistant" title="Plan smarter with Claude" />
-      <Empty icon={<Bot />} title="The AI assistant isn't connected yet" hint={IS_ARTIFACT ? "Claude isn't available in this view. Open the link on claude.ai or in the Claude app while signed in, and allow Claude when the page asks." : <>The assistant runs on the server so your API key stays private. Add <code className="rounded bg-white/10 px-1">ANTHROPIC_API_KEY</code> to the server environment and restart it. Everything else in My Life OS works without it — the brain dump uses the built-in parser.</>} />
+      <PageHeader eyebrow="AI Assistant" title="Plan smarter with AI" />
+      <Empty icon={<Bot />} title="The AI assistant isn't connected yet" hint={IS_ARTIFACT ? "Claude isn't available in this view. Open the link on claude.ai or in the Claude app while signed in, and allow Claude when the page asks." : <>The assistant runs on the server so your API key stays private. Add <code className="rounded bg-white/10 px-1">GEMINI_API_KEY</code> (free tier) or <code className="rounded bg-white/10 px-1">ANTHROPIC_API_KEY</code> to the server environment and redeploy. Everything else in My Life OS works without it — the brain dump uses the built-in parser.</>} />
     </div>
   );
   const shown = msgs;
   return (
     <div>
-      <PageHeader eyebrow="AI Assistant" title="Plan smarter with Claude" tagline="It can read your planner (tasks, events, habits, goals, exams) to answer. Conversations are saved to your account." />
+      <PageHeader eyebrow="AI Assistant" title={`Plan smarter with ${aiName}`} tagline="Talk or type. It reads your planner to answer, and adds what you ask for (tasks, events, habits, notes) by itself. Conversations are saved to your account." />
       <div className="grid gap-5 xl:grid-cols-[220px_1fr_320px]">
         <aside className="hidden space-y-2 xl:block">
           <button className="btn-primary w-full" onClick={newChat}><MessageSquarePlus size={15} />New chat</button>
@@ -159,21 +220,22 @@ export default function Assistant() {
             )}
             {shown.map((m) => (
               <div key={m.id} className={cx("flex", m.data.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cx("max-w-[85%] rounded-3xl px-4 py-3", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <Markdown text={m.data.content} />}</div>
+                <div className={cx("max-w-[85%] rounded-3xl px-4 py-3", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <><Markdown text={m.data.content} /><AddedList msg={m} /></>}</div>
               </div>
             ))}
             {streaming !== null && <div className="flex"><div className="glass-inset max-w-[85%] rounded-3xl px-4 py-3">{streaming ? <Markdown text={streaming} /> : <Spinner className="h-4 w-4" />}</div></div>}
             <div ref={end} />
           </div>
           <form className="flex items-end gap-2 border-t border-white/10 p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-            <textarea className="input max-h-40 min-h-[44px] flex-1 resize-none" rows={1} placeholder="Ask anything about your plans…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
+            <textarea className="input max-h-40 min-h-[44px] flex-1 resize-none" rows={1} placeholder="Ask, or say what to add: “zid sport ghedda 18h”…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
+            <MicButton disabled={!status || streaming !== null} onText={setInput} />
             {streaming !== null ? <button type="button" className="btn-ghost h-11" onClick={() => abort.current?.abort()} aria-label="Stop"><Square size={15} /></button>
               : <button className="btn-primary h-11" disabled={!input.trim() || !status} aria-label="Send"><Send size={15} /></button>}
           </form>
         </div>
         <div className="space-y-5">
           <PlanMyDay />
-          <Card title="Privacy"><p className="text-xs leading-relaxed text-white/55">{IS_ARTIFACT ? "Your messages and a summary of your planner are sent to Claude through your own Claude account." : "Your messages and a summary of your planner are sent to Anthropic's API through this app's server to generate answers. The API key never reaches your browser."} {status?.model && <>Model: <code>{status.model}</code>.</>}</p></Card>
+          <Card title="Privacy"><p className="text-xs leading-relaxed text-white/55">{IS_ARTIFACT ? "Your messages and a summary of your planner are sent to Claude through your own Claude account." : status?.provider === "gemini" ? "Your messages and a summary of your planner are sent to Google's Gemini API through this app's server. On Gemini's free tier, Google may use this content to improve its products, so avoid very private details. The API key never reaches your browser." : "Your messages and a summary of your planner are sent to Anthropic's API through this app's server to generate answers. The API key never reaches your browser."} {status?.model && <>Model: <code>{status.model}</code>.</>}</p></Card>
         </div>
       </div>
     </div>

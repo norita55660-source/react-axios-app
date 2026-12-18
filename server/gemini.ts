@@ -1,0 +1,88 @@
+import { z } from "zod";
+
+/**
+ * Google Gemini over its REST API (no SDK dependency). Used when GEMINI_API_KEY is set and no Anthropic key is.
+ * The key stays on the server. GEMINI_MODEL picks a model; otherwise the newest stable "flash" model is chosen.
+ */
+const BASE = process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta";
+const key = () => process.env.GEMINI_API_KEY ?? "";
+export const geminiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
+
+export class GeminiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function call(path: string, init?: RequestInit) {
+  const res = await fetch(`${BASE}/${path}`, { ...init, headers: { "Content-Type": "application/json", "x-goog-api-key": key(), ...init?.headers } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new GeminiError(res.status, body?.error?.message ?? `Gemini error ${res.status}`);
+  }
+  return res;
+}
+
+let picked: string | null = process.env.GEMINI_MODEL ?? null;
+/** Newest stable Gemini "flash" model this key can use (flash models are on the free tier). */
+export async function geminiModel(): Promise<string> {
+  if (picked) return picked;
+  const res = await call("models?pageSize=200");
+  const { models = [] } = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  const version = (n: string) => Number(/gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)?.[1] ?? NaN);
+  const best = models
+    .map((m) => ({ name: m.name.replace(/^models\//, ""), ok: m.supportedGenerationMethods?.includes("generateContent") }))
+    .filter((m) => m.ok && !Number.isNaN(version(m.name)))
+    .sort((a, b) => version(b.name) - version(a.name))[0];
+  if (!best) throw new GeminiError(404, "No Gemini flash model is available for this API key.");
+  return (picked = best.name);
+}
+
+type Msg = { role: "user" | "assistant"; content: string };
+const contents = (messages: Msg[]) => messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+type Chunk = { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
+
+export async function geminiStream(system: string, messages: Msg[], onText: (t: string) => void) {
+  const model = await geminiModel();
+  const res = await call(`models/${model}:streamGenerateContent?alt=sse`, {
+    method: "POST",
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: contents(messages), generationConfig: { maxOutputTokens: 8192 } }),
+  });
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = "", finish = "", blocked = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line.startsWith("data:")) continue;
+      const chunk = JSON.parse(line.slice(5)) as Chunk;
+      const c = chunk.candidates?.[0];
+      for (const p of c?.content?.parts ?? []) if (p.text) onText(p.text);
+      if (c?.finishReason) finish = c.finishReason;
+      if (chunk.promptFeedback?.blockReason) blocked = chunk.promptFeedback.blockReason;
+    }
+  }
+  if (blocked || finish === "SAFETY" || finish === "PROHIBITED_CONTENT") onText("\n\n_I can't help with that request._");
+  if (finish === "MAX_TOKENS") onText("\n\n_(Reply cut short.)_");
+}
+
+/** One JSON answer, validated by the caller's schema. */
+export async function geminiJson<T>(system: string, text: string, schemaHint: string, schema: z.ZodType<T>): Promise<T> {
+  const model = await geminiModel();
+  const res = await call(`models/${model}:generateContent`, {
+    method: "POST",
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: `${system}\n\nAnswer with JSON only, matching this shape:\n${schemaHint}` }] },
+      contents: [{ role: "user", parts: [{ text }] }],
+      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 },
+    }),
+  });
+  const out = await res.json() as Chunk;
+  const txt = out.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  if (!txt) throw new Error("The assistant declined this request.");
+  let json: unknown;
+  try { json = JSON.parse(txt); } catch { throw new Error("AI returned an unreadable answer, please try again."); }
+  return schema.parse(json);
+}

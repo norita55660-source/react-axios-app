@@ -1,15 +1,25 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { db } from "./db.js";
+import { geminiConfigured, geminiModel, geminiStream, geminiJson } from "./gemini.js";
 
 /**
- * Real AI integration (Claude). The key never leaves the server.
- * Credentials: ANTHROPIC_API_KEY (or any credential the SDK resolves from the environment).
+ * Real AI integration. The key never leaves the server.
+ * Claude when ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) is set, otherwise Google Gemini when GEMINI_API_KEY is set.
  */
 export const AI_MODEL = process.env.AI_MODEL ?? "claude-opus-5-5";
 let client: Anthropic | null = null;
-export function aiConfigured() {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const anthropicConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+export function aiProvider(): "anthropic" | "gemini" | null {
+  return anthropicConfigured() ? "anthropic" : geminiConfigured() ? "gemini" : null;
+}
+export function aiConfigured() { return aiProvider() !== null; }
+/** The model answers come from, for the status endpoint (null when AI is off or the Gemini model can't be listed). */
+export async function aiModel(): Promise<string | null> {
+  const p = aiProvider();
+  if (p === "anthropic") return AI_MODEL;
+  if (p === "gemini") return geminiModel().catch(() => null);
+  return null;
 }
 function getClient() {
   if (!client) client = new Anthropic();
@@ -57,12 +67,15 @@ export async function buildContext(userId: string, today: string): Promise<strin
 
 const SYSTEM = `You are the personal assistant inside "My Life OS", a life planner. You help the user plan days and weeks, prioritise, organise studies, plan goals, reflect and optimise their schedule.
 Ground every answer in the planner snapshot you are given; when something is not in it, say so rather than inventing it. Be warm, concise and practical. Use short headings and bullet lists when planning. Times are 24h local time.
-Never prescribe supplements or medication or invent dosages; for health questions, suggest talking to a professional.`;
+Never prescribe supplements or medication or invent dosages; for health questions, suggest talking to a professional.
+The app itself adds to the planner every task, event, habit or note the user explicitly asks for in their latest message, and shows them what it added. So when they ask to add, schedule or remember something, confirm it in one short sentence (what and when) and never say you cannot add things. Do not claim to add things they did not ask for.
+Reply in the language the user writes in (Moroccan Darija, Arabic, French or English).`;
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void) {
   const context = await buildContext(userId, today);
+  if (aiProvider() === "gemini") return geminiStream(`${SYSTEM}\n\nPlanner snapshot:\n${context}`, messages.slice(-30), onText);
   const stream = getClient().beta.messages.stream({
     model: AI_MODEL,
     max_tokens: 16000,
@@ -91,6 +104,8 @@ export const SortedItem = z.object({
   priority: z.enum(["high", "medium", "low"]).nullable(),
 });
 const SortResult = z.object({ items: z.array(SortedItem) });
+// Gemini's JSON mode doesn't enforce the schema: fill missing optional fields before validating.
+const LenientResult = z.object({ items: z.array(z.preprocess((v) => (v && typeof v === "object" ? { date: null, time: null, end: null, repeat: "none", category: "other", priority: null, ...v } : v), SortedItem)) });
 
 const SORT_SCHEMA = {
   type: "object",
@@ -119,18 +134,22 @@ const SORT_SCHEMA = {
 };
 
 /** Turn a free-form brain dump (or a planning request) into structured planner items. */
-export async function sortBrainDump(userId: string, today: string, weekday: string, text: string, mode: "sort" | "plan") {
-  const instructions = mode === "sort"
+export const ACT_INSTRUCTIONS = `Read the user's chat message and extract ONLY the things they explicitly ask to add, schedule, plan, remember or track (for example "add", "remind me", "I have a meeting tomorrow at 3", "zid", "ajoute", "ذكرني", "عندي موعد"). Questions, feelings and requests for advice are not items. If nothing should be added, return {"items":[]}. Anything with a day and time is an "event"; to-dos are "task" (due date in "date" if mentioned); repeating routines are "habit"; ideas to keep are "note". Resolve relative dates against today. Keep titles short, in the user's language.`;
+
+export async function sortBrainDump(userId: string, today: string, weekday: string, text: string, mode: "sort" | "plan" | "act") {
+  const instructions = mode === "act" ? ACT_INSTRUCTIONS : mode === "sort"
     ? `Sort each thought from this brain dump into planner items. Anything with a specific day/time is an "event"; to-dos without a time are "task" (put a due date in "date" if one is mentioned); things that repeat ("every day", "3x a week") are "habit" or a repeating event when they have a time; the rest are "note". Resolve relative dates against today. Keep titles short and in the user's language.`
     : `Using the planner snapshot, propose time blocks for the request below. Return "event" items with date, time and end for each block, plus "task" items for anything that should simply be done. Avoid clashing with existing events. Keep it realistic, with breaks.`;
   const snapshot = mode === "plan" ? await buildContext(userId, today) : "";
+  const system = `${instructions}\nToday is ${weekday} ${today}.${snapshot ? `\nPlanner snapshot:\n${snapshot}` : ""}`;
+  if (aiProvider() === "gemini") return (await geminiJson(system, text, JSON.stringify(SORT_SCHEMA), LenientResult)).items;
   const res = await getClient().beta.messages.create({
     model: AI_MODEL,
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     output_config: { effort: "low", format: { type: "json_schema", schema: SORT_SCHEMA } },
-    system: `${instructions}\nToday is ${weekday} ${today}.${snapshot ? `\nPlanner snapshot:\n${snapshot}` : ""}`,
+    system,
     messages: [{ role: "user", content: text }],
   } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[] };
   if (res.stop_reason === "refusal") throw new Error("The assistant declined this request.");

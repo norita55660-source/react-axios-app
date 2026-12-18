@@ -35,6 +35,7 @@ Requires Node 20.12 or newer. The SQLite database is created automatically in `d
 
 | Variable | Purpose |
 |---|---|
+| `GEMINI_API_KEY` | Turns on the AI features with Google Gemini (free tier available) when no Anthropic key is set. `GEMINI_MODEL` overrides the model (default: newest stable flash model the key can use). On the free tier Google may use prompts to improve its products. |
 | `ANTHROPIC_API_KEY` | Turns on the AI assistant, AI brain-dump sorting and "Plan my day". Stays on the server and is never sent to the browser. Without it, those features say so and the app uses its built-in parser. |
 | `AI_MODEL` | Optional model override (default `claude-opus-5-5`). |
 | `JWT_SECRET` | Signs session cookies. If it isn't set, a random secret is generated once and kept in the database. |

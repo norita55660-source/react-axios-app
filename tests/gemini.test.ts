@@ -1,0 +1,58 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// A stand-in for Google's Gemini REST API, so the integration is tested without a key or network.
+const FAKE = 3998, PORT = 3997, BASE = `http://127.0.0.1:${PORT}/api`;
+let fake: http.Server; let srv: ChildProcess; let dir: string;
+const seen: { path: string; key?: string; body?: any }[] = [];
+
+before(async () => {
+  fake = http.createServer((req, res) => {
+    let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
+      seen.push({ path: req.url!, key: req.headers["x-goog-api-key"] as string, body: raw ? JSON.parse(raw) : undefined });
+      if (req.url!.startsWith("/models?")) return res.end(JSON.stringify({ models: [
+        { name: "models/gemini-2.0-flash", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-9.5-flash", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-9.9-flash-lite", supportedGenerationMethods: ["generateContent"] },
+        { name: "models/gemini-9.5-pro", supportedGenerationMethods: ["generateContent"] },
+      ] }));
+      if (req.url!.includes(":streamGenerateContent")) {
+        res.setHeader("Content-Type", "text/event-stream");
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Safi, " }] } }] })}\r\n\r\n`);
+        return res.end(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "zedt sport." }] }, finishReason: "STOP" }] })}\r\n\r\n`);
+      }
+      if (req.url!.includes(":generateContent")) return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [{ kind: "event", title: "Sport", date: "2026-12-19", time: "18:00" }] }) }] } }] }));
+      res.statusCode = 404; res.end("{}");
+    });
+  }).listen(FAKE);
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "lifeos-gemini-"));
+  srv = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", GEMINI_API_KEY: "test-key", GEMINI_BASE_URL: `http://127.0.0.1:${FAKE}`, DISABLE_RATE_LIMIT: "1" }, stdio: "ignore" });
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(`${BASE}/health`)).ok) return; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 200)); }
+  throw new Error("server did not start");
+});
+after(() => { srv.kill(); fake.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+test("Gemini: status, streamed chat and auto-add extraction", async () => {
+  const reg = await fetch(`${BASE}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "g@test.dev", password: "password123" }) });
+  const Cookie = reg.headers.get("set-cookie")!.split(";")[0];
+  const status = await (await fetch(`${BASE}/ai/status`, { headers: { Cookie } })).json();
+  assert.deepEqual(status, { configured: true, provider: "gemini", model: "gemini-9.5-flash" }); // newest stable flash, not lite/pro
+
+  const chat = await fetch(`${BASE}/ai/chat`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-18", messages: [{ role: "user", content: "zid sport ghedda 18h" }] }) });
+  const sse = await chat.text();
+  const text = sse.split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)).text ?? "").join("");
+  assert.equal(text, "Safi, zedt sport.");
+  const streamReq = seen.find((s) => s.path.includes(":streamGenerateContent"))!;
+  assert.equal(streamReq.key, "test-key");
+  assert.match(streamReq.body.systemInstruction.parts[0].text, /Planner snapshot/);
+  assert.equal(streamReq.body.contents[0].role, "user");
+
+  const sort = await (await fetch(`${BASE}/ai/sort`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-18", weekday: "Friday", text: "zid sport ghedda 18h", mode: "act" }) })).json();
+  assert.equal(sort.items.length, 1);
+  assert.deepEqual(sort.items[0], { kind: "event", title: "Sport", date: "2026-12-19", time: "18:00", end: null, repeat: "none", category: "other", priority: null });
+});

@@ -108,7 +108,7 @@ export function BrainDump({ compact }: { compact?: boolean }) {
         <>
           <textarea className={cx("input resize-none border-accent/40 bg-black/30 font-medium shadow-glow", compact ? "min-h-[96px]" : "min-h-[140px]")} placeholder={"walk Lily w/ Andrea\nxmas shopping sunday 9am\ncall Mom sat 10am\nwalk every day 6pm"} value={text} onChange={(e) => setText(e.target.value)} aria-label="Brain dump, one thought per line" />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-white/45">{ai ? <><Sparkles size={11} className="inline" /> Sorted by Claude</> : ai === false ? "Sorted locally (AI not configured)" : ""}</span>
+            <span className="text-xs text-white/45">{ai ? <><Sparkles size={11} className="inline" /> Sorted by AI</> : ai === false ? "Sorted locally (AI not configured)" : ""}</span>
             <button className="btn-primary" disabled={!lines.length || busy} onClick={sort}>{busy ? <Spinner className="h-4 w-4 text-white" /> : <Wand2 size={15} />}Sort it</button>
           </div>
         </>
