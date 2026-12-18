@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { PageHeader, Check, cx, Card } from "../components/ui";
@@ -52,6 +52,14 @@ export default function Week() {
   const [edit, setEdit] = useState<{ item?: Item | null; draft?: EventDraft; date?: string } | null>(null);
   const [dump, setDump] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // On a phone only ~3 days fit: start the week scrolled to today (or to Monday on other weeks).
+  useEffect(() => {
+    const el = scroller.current; if (!el || el.scrollWidth <= el.clientWidth) return;
+    const i = days.indexOf(todayKey());
+    const col = (el.scrollWidth - 52) / 7;
+    el.scrollTo({ left: i < 0 ? 0 : Math.max(0, 52 + col * i - (el.clientWidth - col) / 2), behavior: "auto" });
+  }, [days[0]]); // eslint-disable-line
   const drag = useRef<{ o: Occurrence; x: number; y: number; moved: boolean; el: HTMLElement } | null>(null);
 
   const onDown = (e: React.PointerEvent, o: Occurrence) => {
@@ -114,7 +122,7 @@ export default function Week() {
       </div>
 
       <div className="glass overflow-hidden p-0">
-        <div className="no-scrollbar overflow-x-auto">
+        <div ref={scroller} className="no-scrollbar overflow-x-auto">
           <div className="min-w-[760px]">
             <div className="grid grid-cols-[52px_repeat(7,1fr)] border-b border-white/10">
               <div />
