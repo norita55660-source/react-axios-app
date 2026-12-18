@@ -1,11 +1,19 @@
 import { useState } from "react";
 import { MapPin, Navigation, Bell } from "lucide-react";
 import { motion } from "framer-motion";
-import { PageHeader, Card, Ring, cx, FieldWrap, Stat } from "../components/ui";
+import { PageHeader, Card, Ring, cx, FieldWrap, Stat, askConfirm } from "../components/ui";
 import { useLogs, toggleLog, useSettings, updateSettings, toast } from "../lib/store";
 import { addDays, fmt, fmtTime, minutes, nowMinutes, range, todayKey } from "../lib/dates";
 import { PRAYERS, METHODS, prayerTimes } from "../lib/prayer";
 import { has, pct } from "../lib/stats";
+
+// Quick picks (city-centre coordinates) — handy where the browser can't share location.
+const CITIES: [string, number, number][] = [
+  ["Casablanca", 33.5731, -7.5898], ["Rabat", 34.0209, -6.8416], ["Marrakech", 31.6295, -7.9811], ["Fès", 34.0331, -5.0003],
+  ["Tanger", 35.7595, -5.834], ["Agadir", 30.4278, -9.5981], ["Meknès", 33.8935, -5.5473], ["Oujda", 34.6814, -1.9086],
+  ["Kénitra", 34.261, -6.5802], ["Tétouan", 35.5785, -5.3684], ["Salé", 34.0531, -6.7985], ["El Jadida", 33.2316, -8.5007],
+  ["Béni Mellal", 32.3373, -6.3498], ["Nador", 35.1681, -2.9335], ["Laâyoune", 27.1253, -13.1625], ["Mohammedia", 33.6866, -7.3829],
+];
 
 function LocationForm() {
   const s = useSettings(); const p = s.prayer ?? {};
@@ -19,6 +27,7 @@ function LocationForm() {
   return (
     <div className="space-y-4">
       <button className="btn-primary w-full" onClick={locate}><Navigation size={15} />Use my current location</button>
+      <FieldWrap label="Or pick a city"><select className="input" value={CITIES.find((c) => c[0] === f.city) ? f.city : ""} onChange={(e) => { const c = CITIES.find((x) => x[0] === e.target.value); if (!c) return; setF({ city: c[0], lat: String(c[1]), lng: String(c[2]) }); updateSettings({ prayer: { ...p, city: c[0], lat: c[1], lng: c[2] } }); toast(`Location set to ${c[0]}`); }}><option value="">Choose a city…</option>{CITIES.map((c) => <option key={c[0]} value={c[0]}>{c[0]}</option>)}</select></FieldWrap>
       <div className="grid grid-cols-3 gap-2">
         <FieldWrap label="City"><input className="input" value={f.city} placeholder="Rabat" onChange={(e) => setF({ ...f, city: e.target.value })} onBlur={() => save()} /></FieldWrap>
         <FieldWrap label="Latitude"><input className="input" inputMode="decimal" value={f.lat} placeholder="34.02" onChange={(e) => setF({ ...f, lat: e.target.value })} onBlur={() => save()} /></FieldWrap>
@@ -90,7 +99,7 @@ export default function Prayers() {
           <Card title="Reminders" icon={<Bell size={13} />}>
             <label className="flex items-center justify-between text-sm">Notify me at each prayer time<input type="checkbox" className="h-5 w-5 accent-pink-400" checked={s.notifications?.prayers !== false} onChange={(e) => updateSettings({ notifications: { ...s.notifications, prayers: e.target.checked } })} /></label>
             <p className="mt-2 text-xs text-white/40">Allow browser notifications in Settings → Notifications.</p>
-            <button className="btn-ghost mt-3 text-xs" onClick={() => { if (confirm("Stop tracking prayers? Your history is kept.")) updateSettings({ trackPrayers: false }); }}>Turn off prayer tracking</button>
+            <button className="btn-ghost mt-3 text-xs" onClick={async () => { if (await askConfirm("Stop tracking prayers? Your history is kept.")) updateSettings({ trackPrayers: false }); }}>Turn off prayer tracking</button>
           </Card>
         </div>
       </div>

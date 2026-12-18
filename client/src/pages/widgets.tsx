@@ -9,6 +9,7 @@ import { occurrences, catColor } from "../lib/recur";
 import { has, pct, streak, scheduledOn } from "../lib/stats";
 import { money, sum } from "../lib/money";
 import { BrainDump } from "../components/QuickAdd";
+import { IS_ARTIFACT } from "../lib/api";
 
 const useItems = (c: string) => { const items = useStore((s) => s.items); return useMemo(() => items.filter((i) => i.collection === c && !i.parent_id), [items, c]); };
 const More = ({ to }: { to: string }) => <Link to={to} className="text-xs font-semibold text-accent-soft hover:underline">Open <ArrowRight size={11} className="inline" /></Link>;
@@ -254,7 +255,7 @@ export function WeatherWidget() {
   const label = (c: number) => (c === 0 ? "Clear" : c < 3 ? "Partly cloudy" : c < 50 ? "Cloudy / fog" : c < 70 ? "Rain" : c < 80 ? "Snow" : "Showers / storm");
   return (
     <Card title={`Weather${p?.city ? ` · ${p.city}` : ""}`} icon={<CloudSun size={13} />}>
-      {p?.lat == null ? <p className="text-sm text-white/50">Set your location in <Link className="link" to="/settings">Settings</Link> to see the weather.</p> : err ? <p className="text-sm text-white/50">Weather unavailable right now.</p> : !w ? <p className="text-sm text-white/50">Loading…</p> :
+      {p?.lat == null ? <p className="text-sm text-white/50">Set your location on the <Link className="link" to="/prayers">Prayers</Link> page to see the weather.</p> : err ? <p className="text-sm text-white/50">Weather unavailable right now.</p> : !w ? <p className="text-sm text-white/50">Loading…</p> :
         <div className="flex items-center gap-4"><div className="h-display text-5xl">{Math.round(w.t)}°</div><div className="text-sm"><div className="font-semibold">{label(w.code)}</div><div className="text-white/50">{Math.round(w.min)}° / {Math.round(w.max)}°</div></div></div>}
     </Card>
   );
@@ -291,8 +292,9 @@ export const WIDGETS: Record<string, { label: string; C: () => React.JSX.Element
   projects: { label: "Projects", C: ProjectsWidget },
   goals: { label: "Goals", C: GoalsWidget },
   motivation: { label: "Motivation", C: MotivationWidget },
-  weather: { label: "Weather", C: WeatherWidget },
+  // The artifact build can't reach outside services (the page's network is sandboxed), so no weather there.
+  ...(IS_ARTIFACT ? {} : { weather: { label: "Weather", C: WeatherWidget } }),
   actions: { label: "Quick actions", C: () => <QuickActionsWidget /> },
 };
-export const DEFAULT_WIDGETS = ["braindump", "checklist", "priorities", "prayers", "upcoming", "habits", "water", "sleep", "week", "goals", "study", "supplements", "finance", "fitness", "projects", "motivation", "weather", "actions"];
+export const DEFAULT_WIDGETS = ["braindump", "checklist", "priorities", "prayers", "upcoming", "habits", "water", "sleep", "week", "goals", "study", "supplements", "finance", "fitness", "projects", "motivation", "weather", "actions"].filter((id) => !IS_ARTIFACT || id !== "weather");
 export type { Item };

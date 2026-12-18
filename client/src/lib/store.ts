@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useMemo } from "react";
-import { api } from "./api";
+import { api, IS_ARTIFACT } from "./api";
 import { todayKey, addDays } from "./dates";
 
 export type Data = Record<string, any>;
@@ -50,8 +50,8 @@ export async function loadSession() {
     const { user } = await api<{ user: User }>("/auth/me");
     set({ user });
     await loadData();
-  } catch {
-    set({ user: null, loaded: true });
+  } catch (e) {
+    set({ user: null, loaded: true, error: IS_ARTIFACT ? (e instanceof Error ? e.message : "Couldn't open your planner") : null });
   }
 }
 export async function loadData() {

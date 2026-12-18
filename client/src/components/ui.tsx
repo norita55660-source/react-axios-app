@@ -225,3 +225,19 @@ export function AddInline({ placeholder, onAdd, className, autoFocus }: { placeh
     </form>
   );
 }
+
+/** In-app confirmation (window.confirm is blocked inside the claude.ai frame). Mount <ConfirmHost /> once. */
+let pendingConfirm: ((q: { text: string; resolve: (v: boolean) => void } | null) => void) | null = null;
+export function askConfirm(text: string): Promise<boolean> {
+  return new Promise((resolve) => { if (pendingConfirm) pendingConfirm({ text, resolve }); else resolve(false); });
+}
+export function ConfirmHost() {
+  const [q, setQ] = useState<{ text: string; resolve: (v: boolean) => void } | null>(null);
+  useEffect(() => { pendingConfirm = setQ; return () => { pendingConfirm = null; }; }, []);
+  const done = (v: boolean) => { q?.resolve(v); setQ(null); };
+  return (
+    <Modal open={!!q} onClose={() => done(false)} title="Are you sure?" footer={<><button className="btn-ghost" onClick={() => done(false)}>Cancel</button><button className="btn-primary" autoFocus onClick={() => done(true)}>Continue</button></>}>
+      <p className="text-sm text-white/75">{q?.text}</p>
+    </Modal>
+  );
+}

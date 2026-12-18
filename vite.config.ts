@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// `npm run build:artifact` builds the version published as a Claude artifact (relative paths, own folder).
+const artifact = process.env.VITE_TARGET === "artifact";
+
 export default defineConfig({
   root: "client",
+  base: artifact ? "./" : "/",
   plugins: [react()],
   build: {
-    outDir: "../dist",
+    outDir: artifact ? "../dist-artifact" : "../dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {

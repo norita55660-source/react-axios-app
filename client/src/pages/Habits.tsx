@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Flame, Trophy, RotateCcw, BookOpen } from "lucide-react";
-import { PageHeader, Card, Check, Tabs, cx, Empty, Modal } from "../components/ui";
+import { PageHeader, Card, Check, Tabs, cx, Empty, Modal, askConfirm } from "../components/ui";
 import { useCollection, useLogs, toggleLog, setLog, createItem, updateItem, type Item } from "../lib/store";
 import { addDays, diffDays, fmt, todayKey, startOfWeek } from "../lib/dates";
 import { streak, bestStreak, rate, has, scheduledOn } from "../lib/stats";
@@ -49,7 +49,7 @@ function HabitCard({ h, onEdit }: { h: Item; onEdit: () => void }) {
         <div className="h-display my-3 text-6xl">{n}<span className="ml-2 text-lg text-white/50">day{n === 1 ? "" : "s"}</span></div>
         <div className="flex flex-wrap gap-1.5">{MEDALS.slice(0, 7).map((m) => <span key={m} className={cx("chip", n >= m ? "border-amber-300/50 bg-amber-300/15 text-amber-100" : "opacity-50")}>{n >= m ? "🏅" : ""}{m}d</span>)}</div>
         <div className="mt-3 text-xs text-white/50">Next medal at {next} days</div>
-        <button className="btn-ghost mt-3 self-start" onClick={() => { if (confirm("Reset the counter to today? Your previous run is kept in history.")) { setLog(`relapse:${h.id}`, today, 1); updateItem(h.id, { data: { since: today, best: Math.max(n, h.data.best ?? 0) } }); } }}><RotateCcw size={14} />Reset</button>
+        <button className="btn-ghost mt-3 self-start" onClick={async () => { if (await askConfirm("Reset the counter to today? Your previous run is kept in history.")) { setLog(`relapse:${h.id}`, today, 1); updateItem(h.id, { data: { since: today, best: Math.max(n, h.data.best ?? 0) } }); } }}><RotateCcw size={14} />Reset</button>
         {h.data.best ? <div className="mt-1 text-xs text-white/40">Best run: {Math.max(h.data.best, n)} days</div> : null}
       </Card>
     );

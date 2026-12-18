@@ -4,8 +4,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Bell, Search, Menu, X, LogOut, Plus, ChevronLeft, MoreHorizontal } from "lucide-react";
 import { MODULES, GROUPS, moduleById } from "../modules/defs";
 import { useStore, useSettings, useToasts, setUser, type Item } from "../lib/store";
-import { api } from "../lib/api";
-import { cx, Modal } from "./ui";
+import { api, IS_ARTIFACT } from "../lib/api";
+import { cx, Modal, ConfirmHost } from "./ui";
 import { Safe3D, Scene } from "./three/Lazy3D";
 import { remindersFor, notifLog, tick, registerSW, type Reminder } from "../lib/notify";
 import { fmtTime, nowMinutes, relDay } from "../lib/dates";
@@ -197,7 +197,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <button className="btn-icon relative" aria-label="Notifications" onClick={() => { setBell(true); setUnread(0); }}>
               <Bell size={18} />{unread > 0 && <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-bold">{unread}</span>}
             </button>
-            <button className="btn-icon hidden sm:inline-grid" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={17} /></button>
+            {!IS_ARTIFACT && <button className="btn-icon hidden sm:inline-grid" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={17} /></button>}
           </div>
         </header>
         <main className="mx-auto max-w-[1400px] px-3 pb-32 pt-6 sm:px-6 lg:px-8 lg:pb-12">
@@ -218,6 +218,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <NotificationCenter open={bell} onClose={() => setBell(false)} />
       <QuickAdd open={quick} onClose={() => setQuick(false)} />
       <Toasts />
+      <ConfirmHost />
     </div>
   );
 }

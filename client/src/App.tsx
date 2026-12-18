@@ -7,6 +7,7 @@ import { Spinner } from "./components/ui";
 import Auth from "./pages/Auth";
 import Onboarding from "./pages/Onboarding";
 import { moduleById } from "./modules/defs";
+import { IS_ARTIFACT } from "./lib/api";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const MyDay = lazy(() => import("./pages/MyDay"));
@@ -56,6 +57,9 @@ export default function App() {
   }, [settings.theme, settings.motion, settings.locale]);
 
   if (!loaded) return <div className="grid h-full place-items-center"><Spinner className="h-10 w-10" /></div>;
+  if (!user && IS_ARTIFACT) return (
+    <div className="grid h-full place-items-center p-6 text-center"><div className="glass max-w-sm p-6"><p className="h-display text-2xl">My Life OS</p><p className="mt-2 text-sm text-white/70">{error ?? "Open this link while signed in to Claude."}</p><button className="btn-primary mt-4" onClick={() => loadSession()}>Try again</button></div></div>
+  );
   if (!user) return <Auth />;
   if (error) return (
     <div className="grid h-full place-items-center p-6 text-center"><div className="glass max-w-sm p-6"><p className="font-semibold">Couldn't load your planner</p><p className="mt-1 text-sm text-white/60">{error}</p><button className="btn-primary mt-4" onClick={loadData}>Try again</button></div></div>

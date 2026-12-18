@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot, MessageSquarePlus, Send, Sparkles, Square, Trash2, Wand2 } from "lucide-react";
 import { PageHeader, Card, Spinner, cx, Empty } from "../components/ui";
 import { useCollection, createItem, createItems, deleteItem, toast, type Item } from "../lib/store";
-import { api } from "../lib/api";
+import { api, IS_ARTIFACT } from "../lib/api";
 import { todayKey, fmt } from "../lib/dates";
 import { DraftChip, toNewItem, type Draft } from "../components/QuickAdd";
 
@@ -36,6 +36,7 @@ function Markdown({ text }: { text: string }) {
 
 async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal) {
   const today = todayKey();
+  if (IS_ARTIFACT) { const { artifactChat } = await import("../lib/artifactBackend"); return artifactChat(messages, onText, signal, today); }
   const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages }), signal });
   if (!res.ok || !res.body) { let m = res.statusText; try { m = (await res.json()).error ?? m; } catch { /* */ } throw new Error(m); }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -126,7 +127,7 @@ export default function Assistant() {
   if (status && !status.configured) return (
     <div>
       <PageHeader eyebrow="AI Assistant" title="Plan smarter with Claude" />
-      <Empty icon={<Bot />} title="The AI assistant isn't connected yet" hint={<>The assistant runs on the server so your API key stays private. Add <code className="rounded bg-white/10 px-1">ANTHROPIC_API_KEY</code> to the server environment and restart it. Everything else in My Life OS works without it — the brain dump uses the built-in parser.</>} />
+      <Empty icon={<Bot />} title="The AI assistant isn't connected yet" hint={IS_ARTIFACT ? "Claude isn't available in this view. Open the link on claude.ai or in the Claude app while signed in, and allow Claude when the page asks." : <>The assistant runs on the server so your API key stays private. Add <code className="rounded bg-white/10 px-1">ANTHROPIC_API_KEY</code> to the server environment and restart it. Everything else in My Life OS works without it — the brain dump uses the built-in parser.</>} />
     </div>
   );
   const shown = msgs;
@@ -172,7 +173,7 @@ export default function Assistant() {
         </div>
         <div className="space-y-5">
           <PlanMyDay />
-          <Card title="Privacy"><p className="text-xs leading-relaxed text-white/55">Your messages and a summary of your planner are sent to Anthropic's API through this app's server to generate answers. The API key never reaches your browser. {status?.model && <>Model: <code>{status.model}</code>.</>}</p></Card>
+          <Card title="Privacy"><p className="text-xs leading-relaxed text-white/55">{IS_ARTIFACT ? "Your messages and a summary of your planner are sent to Claude through your own Claude account." : "Your messages and a summary of your planner are sent to Anthropic's API through this app's server to generate answers. The API key never reaches your browser."} {status?.model && <>Model: <code>{status.model}</code>.</>}</p></Card>
         </div>
       </div>
     </div>

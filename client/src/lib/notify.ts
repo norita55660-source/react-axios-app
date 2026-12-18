@@ -48,7 +48,7 @@ export const notifLog = (): Reminder[] => { try { return JSON.parse(localStorage
 
 let swReg: ServiceWorkerRegistration | null = null;
 export async function registerSW() {
-  if ("serviceWorker" in navigator) { try { swReg = await navigator.serviceWorker.register("/sw.js"); } catch { /* optional */ } }
+  if (import.meta.env.VITE_TARGET !== "artifact" && "serviceWorker" in navigator) { try { swReg = await navigator.serviceWorker.register("/sw.js"); } catch { /* optional */ } }
 }
 export async function requestPermission() {
   if (!("Notification" in window)) return "unsupported" as const;

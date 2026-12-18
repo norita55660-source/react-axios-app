@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { Bell, Download, Upload, Trash2, Check as CheckIcon } from "lucide-react";
-import { PageHeader, Card, FieldWrap, ImageInput, cx, Modal } from "../components/ui";
+import { PageHeader, Card, FieldWrap, ImageInput, cx, Modal, askConfirm } from "../components/ui";
 import { useUser, useSettings, updateSettings, updateProfile, toast, loadSession, setUser } from "../lib/store";
-import { api } from "../lib/api";
+import { api, IS_ARTIFACT } from "../lib/api";
 import { THEMES } from "./themes";
 import { CURRENCIES } from "../lib/money";
 import { MODULES } from "../modules/defs";
@@ -43,14 +43,14 @@ function Profile() {
         <div className="w-32 shrink-0"><ImageInput value={user.avatar} onChange={(avatar) => updateProfile({ avatar })} className="aspect-square rounded-full" /></div>
         <div className="flex-1 space-y-3">
           <FieldWrap label="Name"><div className="flex gap-2"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /><button className="btn-primary" disabled={!name.trim() || name === user.name} onClick={() => updateProfile({ name: name.trim() })}>Save</button></div></FieldWrap>
-          <FieldWrap label="Email"><input className="input opacity-60" value={user.email} disabled /></FieldWrap>
+          {!IS_ARTIFACT && <FieldWrap label="Email"><input className="input opacity-60" value={user.email} disabled /></FieldWrap>}
         </div>
       </div>
-      <form className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); changePw(); }}>
+      {IS_ARTIFACT ? <p className="mt-5 border-t border-white/10 pt-4 text-xs text-white/50">Your planner is private to your Claude account: only you can open your data, on any device where you're signed in to Claude.</p> : <form className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); changePw(); }}>
         <input type="password" autoComplete="current-password" className="input" placeholder="Current password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} aria-label="Current password" />
         <input type="password" autoComplete="new-password" className="input" placeholder="New password (8+ characters)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} aria-label="New password" />
         <button className="btn-ghost" disabled={!pw.current || pw.next.length < 8}>Change password</button>
-      </form>
+      </form>}
     </Section>
   );
 }
@@ -114,12 +114,17 @@ function DataSection() {
   const [del, setDel] = useState(false); const [confirm, setConfirm] = useState("");
   const exportData = async () => {
     const data = await api("/export");
+    if (IS_ARTIFACT) {
+      try { const { artifactDownload } = await import("../lib/artifactBackend"); await artifactDownload(`my-life-os-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2)); toast("Backup saved"); }
+      catch (e) { toast(e instanceof Error ? e.message : "Download refused", "error"); }
+      return;
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: `my-life-os-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); URL.revokeObjectURL(url);
   };
   const importData = async (f?: File) => {
     if (!f) return;
-    if (!window.confirm("Restoring a backup REPLACES all the data currently in your account. Continue?")) { if (file.current) file.current.value = ""; return; }
+    if (!(await askConfirm("Restoring a backup REPLACES all the data currently in your account. Continue?"))) { if (file.current) file.current.value = ""; return; }
     setBusy(true);
     try {
       const json = JSON.parse(await f.text());
@@ -136,8 +141,8 @@ function DataSection() {
         <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => importData(e.target.files?.[0])} />
       </div>
       <p className="mt-2 text-xs text-white/45">Restoring a backup replaces everything currently in your account. Uploaded images are referenced, not embedded, in the JSON.</p>
-      <div className="mt-5 border-t border-white/10 pt-4"><button className="btn-ghost text-rose-200" onClick={() => setDel(true)}><Trash2 size={15} />Delete my account</button></div>
-      <Modal open={del} onClose={() => setDel(false)} title="Delete your account?" footer={<><button className="btn-ghost" onClick={() => setDel(false)}>Cancel</button><button className="btn-primary !bg-rose-500" disabled={confirm !== "DELETE"} onClick={async () => { await api("/me", { method: "DELETE" }); setUser(null); }}>Delete forever</button></>}>
+      <div className="mt-5 border-t border-white/10 pt-4"><button className="btn-ghost text-rose-200" onClick={() => setDel(true)}><Trash2 size={15} />{IS_ARTIFACT ? "Erase all my data" : "Delete my account"}</button></div>
+      <Modal open={del} onClose={() => setDel(false)} title="Delete your account?" footer={<><button className="btn-ghost" onClick={() => setDel(false)}>Cancel</button><button className="btn-primary !bg-rose-500" disabled={confirm !== "DELETE"} onClick={async () => { await api("/me", { method: "DELETE" }); if (IS_ARTIFACT) { setDel(false); setConfirm(""); await loadSession(); toast("All your data was erased"); } else setUser(null); }}>Delete forever</button></>}>
         <p className="text-sm text-white/70">This permanently deletes your account, every item, history and uploaded image. Export a backup first if you want to keep anything.</p>
         <FieldWrap label='Type "DELETE" to confirm'><input className="input mt-2" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></FieldWrap>
       </Modal>
