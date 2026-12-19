@@ -62,30 +62,63 @@ export default function Week() {
     const col = (el.scrollWidth - 52) / 7;
     el.scrollTo({ left: i < 0 ? 0 : Math.max(0, 52 + col * i - (el.clientWidth - col) / 2), behavior: "auto" });
   }, [days[0]]); // eslint-disable-line
-  const drag = useRef<{ o: Occurrence; x: number; y: number; moved: boolean; el: HTMLElement; touch: boolean } | null>(null);
+  const drag = useRef<{ o: Occurrence; x: number; y: number; moved: boolean; el: HTMLElement; touch: boolean; armed: boolean; rect: DOMRect; dx: number; dy: number } | null>(null);
 
-  // Dragging moves events with a mouse or pen. On a phone a finger on an event only scrolls the week or opens
-  // the event on a tap, so a swipe can never move something by accident.
+  // Drag to move. Mouse/pen: drag at once. Finger: press and hold ~0.35 s, then drag (a quick swipe still scrolls).
+  // While dragging, the event can't leave the week grid: it stays inside the 7 days and the visible hours.
+  const hold = useRef<number | null>(null);
+  const bounds = (d: NonNullable<typeof drag.current>) => {
+    const g = grid.current?.getBoundingClientRect(), r = d.rect;
+    if (!g) return { minX: -1e4, maxX: 1e4, minY: -1e4, maxY: 1e4 };
+    // Also stay inside what is visible on screen (the week scrolls sideways and the hours scroll up/down).
+    const vy = grid.current!.parentElement!.getBoundingClientRect(), vx = scroller.current?.getBoundingClientRect() ?? g;
+    const left = Math.max(g.left, vx.left), right = Math.min(g.right, vx.right);
+    const top = Math.max(g.top, vy.top), bottom = Math.min(g.top + hours.length * HOUR, vy.bottom);
+    return { minX: left - r.left, maxX: right - r.right, minY: top - r.top, maxY: bottom - r.bottom };
+  };
   const onDown = (e: React.PointerEvent, o: Occurrence) => {
     e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
     const touch = e.pointerType === "touch";
-    if (!touch) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { o, x: e.clientX, y: e.clientY, moved: false, el: e.currentTarget as HTMLElement, touch };
+    drag.current = { o, x: e.clientX, y: e.clientY, moved: false, el, touch, armed: !touch, rect: el.getBoundingClientRect(), dx: 0, dy: 0 };
+    if (!touch) { el.setPointerCapture(e.pointerId); return; }
+    const id = e.pointerId;
+    hold.current = window.setTimeout(() => {
+      const d = drag.current; if (!d || d.moved) return;
+      d.armed = true; d.rect = el.getBoundingClientRect();
+      try { el.setPointerCapture(id); } catch { /* */ }
+      el.style.zIndex = "30"; el.style.boxShadow = "0 12px 30px -6px rgb(0 0 0 / .6)"; el.style.scale = "1.04";
+      navigator.vibrate?.(15);
+    }, 350);
   };
+  const endHold = () => { if (hold.current) { clearTimeout(hold.current); hold.current = null; } };
+  // While a finger drag is on, stop the page from scrolling under it.
+  useEffect(() => {
+    const stop = (e: TouchEvent) => { if (drag.current?.armed && drag.current.touch) e.preventDefault(); };
+    document.addEventListener("touchmove", stop, { passive: false });
+    return () => document.removeEventListener("touchmove", stop);
+  }, []);
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current; if (!d) return;
-    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    let dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
-    if (d.moved && d.touch) { drag.current = null; return; } // a swipe: let it scroll
+    if (!d.armed) { if (d.moved) { endHold(); drag.current = null; } return; } // swipe before the hold: let it scroll
+    const b = bounds(d);
+    dx = Math.max(b.minX, Math.min(b.maxX, dx)); dy = Math.max(b.minY, Math.min(b.maxY, dy));
+    d.dx = dx; d.dy = dy;
     if (d.moved) d.el.style.transform = `translate(${dx}px, ${dy}px)`;
   };
-  const onUp = async (e: React.PointerEvent) => {
+  const resetEl = (el: HTMLElement) => { el.style.transform = ""; el.style.zIndex = ""; el.style.boxShadow = ""; el.style.scale = ""; };
+  const onUp = async () => {
+    endHold();
     const d = drag.current; drag.current = null; if (!d) return;
-    d.el.style.transform = "";
+    resetEl(d.el);
     if (!d.moved) { open(d.o); return; }
+    if (!d.armed) return;
     const colW = (grid.current?.getBoundingClientRect().width ?? 700) / 7;
-    const dDays = Math.max(-6, Math.min(6, Math.round((e.clientX - d.x) / colW)));
-    const dMin = Math.round(((e.clientY - d.y) / HOUR) * 60 / 15) * 15;
+    const di = days.indexOf(d.o.date);
+    const dDays = Math.max(-di, Math.min(6 - di, Math.round(d.dx / colW))); // stays in this week
+    const dMin = Math.round((d.dy / HOUR) * 60 / 15) * 15;
     const s0 = minutes(d.o.time)!, dur = (minutes(d.o.end) ?? s0 + 60) - s0;
     const ns = Math.max(startHour * 60, Math.min(24 * 60 - 15, s0 + dMin)); // stay inside the visible hours
     const date = addDays(d.o.date, dDays), time = fromMinutes(ns), end = fromMinutes(Math.min(1439, ns + dur));
@@ -118,7 +151,7 @@ export default function Week() {
 
   return (
     <div>
-      <PageHeader title="My week" tagline="Tap an event to edit it, or tap an empty slot to add one. On a computer you can also drag events."
+      <PageHeader title="My week" tagline="Tap an event to edit it. Press and hold an event to drag it to another day or time."
         actions={<>
           <button className="btn-ghost" onClick={() => setDump(!dump)}><Sparkles size={15} />Clear your head</button>
           <button className="btn-primary" onClick={() => setEdit({ draft: { date: today } })}><Plus size={16} />Event</button>
@@ -160,7 +193,7 @@ export default function Week() {
                 </div>
               ))}
             </div>
-            <div className="relative grid max-h-[68vh] grid-cols-[52px_repeat(7,1fr)] overflow-y-auto" onPointerMove={onMove} onPointerUp={onUp}>
+            <div className="relative grid max-h-[68vh] grid-cols-[52px_repeat(7,1fr)] overflow-y-auto" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { endHold(); if (drag.current) resetEl(drag.current.el); drag.current = null; }}>
               <div>{hours.map((h) => <div key={h} style={{ height: HOUR }} className="pr-2 text-right text-[10px] text-white/40">{fmtTime(`${String(h).padStart(2, "0")}:00`)}</div>)}</div>
               <div ref={grid} className="col-span-7 grid grid-cols-7">
                 {days.map((d) => (
@@ -170,7 +203,7 @@ export default function Week() {
                     {layout(occ.filter((o) => o.date === d), startHour).map((o) => (
                       <div key={o.item.id + o.date} onPointerDown={(e) => onDown(e, o)} onClick={(e) => e.stopPropagation()} role="button" tabIndex={0} aria-label={`${o.item.title} ${fmtTime(o.time)}`}
                         onKeyDown={(e) => e.key === "Enter" && open(o)}
-                        className="absolute z-[5] cursor-grab select-none [touch-action:pan-x_pan-y] overflow-hidden rounded-xl border border-white/30 px-2 py-1 text-ink-950 shadow-lg transition-shadow hover:shadow-glow active:cursor-grabbing"
+                        className="absolute z-[5] cursor-grab touch-none select-none [-webkit-touch-callout:none] overflow-hidden rounded-xl border border-white/30 px-2 py-1 text-ink-950 shadow-lg transition-shadow hover:shadow-glow active:cursor-grabbing"
                         style={{ top: o.top, height: Math.max(22, o.height - 2), left: `calc(${(o.col / o.cols) * 100}% + 2px)`, width: `calc(${100 / o.cols}% - 4px)`, background: `linear-gradient(160deg, ${catColor(o.item.data.category)}, ${catColor(o.item.data.category)}cc)` }}>
                         <div className="truncate text-[12px] font-bold leading-tight">{isWorkout(o) ? "🏋 " : ""}{o.item.title}</div>
                         {o.height > 32 && <div className="truncate text-[10px] font-medium opacity-75">{fmtTime(o.time)}{o.end ? ` – ${fmtTime(o.end)}` : ""}{o.recurring ? " · ↻" : ""}</div>}
