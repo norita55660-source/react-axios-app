@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ImagePlus, Mic, MicOff, MessageSquarePlus, Send, Sparkles, Square, Trash2, Undo2, Wand2, X } from "lucide-react";
+import { AudioLines, Bot, Check, ImagePlus, Volume2, VolumeX, Mic, MicOff, MessageSquarePlus, Send, Sparkles, Square, Trash2, Undo2, Wand2, X } from "lucide-react";
 import { PageHeader, Card, Spinner, cx, Empty } from "../components/ui";
 import { useCollection, createItem, createItems, deleteItem, updateItem, toast, type Item } from "../lib/store";
 import { api, IS_ARTIFACT, shrinkImage, uploadImage } from "../lib/api";
 import { catalogText, toItems, labelOf, type Proposal } from "../lib/catalog";
+import { canRecord, canSpeak, speak, startRecording, stopSpeaking, toWav, unlockSpeech, type Recording } from "../lib/voice";
 import { todayKey, fmt } from "../lib/dates";
 import { DraftChip, toNewItem, type Draft } from "../components/QuickAdd";
 
@@ -37,10 +38,10 @@ function Markdown({ text }: { text: string }) {
   return <div className="text-sm leading-relaxed">{blocks}</div>;
 }
 
-async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal, added: string[] | null) {
+async function streamChat(messages: { role: string; content: string }[], onText: (t: string) => void, signal: AbortSignal, added: string[] | null, voice = false) {
   const today = todayKey();
   if (IS_ARTIFACT) { const { artifactChat } = await import("../lib/artifactBackend"); return artifactChat(messages, onText, signal, today); }
-  const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages, added }), signal });
+  const res = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ today, weekday: fmt(today, { weekday: "long" }), messages, added, voice }), signal });
   if (!res.ok || !res.body) { let m = res.statusText; try { m = (await res.json()).error ?? m; } catch { /* */ } throw new Error(m); }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
   for (;;) {
@@ -129,6 +130,42 @@ function MicButton({ onText, disabled }: { onText: (t: string) => void; disabled
   );
 }
 
+/**
+ * Talk to the assistant: tap, speak, and it sends by itself when you pause. What you said is transcribed on the
+ * server (Darija included), filed in the planner like a typed message, and the reply is read aloud.
+ */
+function VoiceButton({ onText, disabled }: { onText: (t: string) => void; disabled?: boolean }) {
+  const [state, setState] = useState<"idle" | "rec" | "busy">("idle");
+  const [level, setLevel] = useState(0);
+  const rec = useRef<Recording | null>(null);
+  if (!canRecord()) return null;
+  const go = async () => {
+    if (state === "rec") { rec.current?.stop(); return; }
+    if (state === "busy") return;
+    stopSpeaking(); unlockSpeech();
+    try { rec.current = await startRecording(setLevel); } catch { toast("Allow the microphone for this site to talk to the assistant", "error"); return; }
+    setState("rec");
+    const blob = await rec.current.done; rec.current = null;
+    if (!blob) { setState("idle"); return; }
+    setState("busy");
+    try {
+      const wav = await toWav(blob);
+      if (wav.size < 8000) { setState("idle"); return; } // too short: nothing said
+      const data = await new Promise<string>((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = ko; r.readAsDataURL(wav); });
+      const { text } = await api<{ text: string }>("/ai/transcribe", { body: { mime: "audio/wav", data } });
+      if (text.trim()) onText(text.trim()); else toast("I didn't hear anything, try again", "error");
+    } catch (e) { toast(e instanceof Error ? e.message : "Couldn't understand the voice message", "error"); }
+    setState("idle");
+  };
+  return (
+    <button type="button" onClick={go} disabled={disabled && state === "idle"} aria-label={state === "rec" ? "Stop and send" : "Talk to the assistant"}
+      className={cx("relative grid h-11 w-11 shrink-0 place-items-center rounded-full transition", state === "rec" ? "bg-rose-500 text-white" : "btn-ghost p-0")}
+      style={state === "rec" ? { boxShadow: `0 0 0 ${4 + level * 14}px rgb(244 63 94 / .25)` } : undefined}>
+      {state === "busy" ? <Spinner className="h-4 w-4" /> : state === "rec" ? <AudioLines size={18} /> : <Mic size={18} />}
+    </button>
+  );
+}
+
 function PlanMyDay() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -190,7 +227,10 @@ export default function Assistant() {
   const aiName = IS_ARTIFACT || status?.provider !== "gemini" ? "Claude" : "Gemini";
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs.length, streaming]);
 
-  const send = async (text: string) => {
+  const [readAloud, setReadAloud] = useState(() => { try { return localStorage.getItem("lifeos.readAloud") === "1"; } catch { return false; } });
+  const [speaking, setSpeaking] = useState(false);
+  const toggleRead = () => { const v = !readAloud; setReadAloud(v); if (!v) { stopSpeaking(); setSpeaking(false); } else unlockSpeech(); try { localStorage.setItem("lifeos.readAloud", v ? "1" : "0"); } catch { /* */ } };
+  const send = async (text: string, opts: { voice?: boolean } = {}) => {
     const photosNow = photos.filter((p) => p.url);
     if (photos.some((p) => !p.url)) { toast("Wait for the photos to finish uploading", "error"); return; }
     const typed = text.trim(); if ((!typed && !photosNow.length) || streaming !== null) return;
@@ -213,7 +253,7 @@ export default function Assistant() {
     try {
       const done = await adding;
       const report = done.map((a) => `${KIND_LABEL[a.collection] ?? labelOf(a.collection)}: ${a.title}${a.when ? ` (${a.when})` : ""}`);
-      await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal, report);
+      await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal, report, !!opts.voice);
     } catch (e) {
       if (ctrl.signal.reason instanceof DOMException && ctrl.signal.reason.name === "TimeoutError") toast("The AI took too long. Try again in a minute.", "error");
       else if ((e as Error).name !== "AbortError") toast(e instanceof Error ? e.message : "AI failed", "error");
@@ -224,6 +264,8 @@ export default function Assistant() {
       if (added.length) toast(`Added ${added.length} item(s) to your planner`);
       if (out.trim() || added.length) await createItem({ collection: "ai_messages", title: (out || "Added to planner").slice(0, 80), data: { role: "assistant", content: out || "Done.", thread: t, added } });
       setStreaming(null); abort.current = null;
+      const say = out.trim() || (added.length ? `${added.map((a) => a.title).join(", ")}.` : "");
+      if ((opts.voice || readAloud) && say && canSpeak()) { setSpeaking(true); speak(say, () => setSpeaking(false)); }
     }
   };
   const newChat = () => { setThread(crypto.randomUUID()); setInput(""); };
@@ -242,6 +284,7 @@ export default function Assistant() {
       <div className="grid gap-5 xl:grid-cols-[220px_1fr_320px]">
         <aside className="hidden space-y-2 xl:block">
           <button className="btn-primary w-full" onClick={newChat}><MessageSquarePlus size={15} />New chat</button>
+          {canSpeak() && <button className={cx("btn-ghost w-full", readAloud && "border-accent/60 text-accent-soft")} onClick={toggleRead} aria-pressed={readAloud}>{readAloud ? <Volume2 size={15} /> : <VolumeX size={15} />}Read replies aloud</button>}
           {threads.map(([t, m]) => (
             <div key={t} className={cx("group flex items-center gap-1 rounded-xl px-3 py-2 text-sm transition hover:bg-white/10", t === active && "bg-white/10")}>
               <button className="min-w-0 flex-1 truncate text-left" onClick={() => setThread(t)}>{m[0].title}</button>
@@ -252,7 +295,7 @@ export default function Assistant() {
         <div className="glass flex min-h-[60vh] min-w-0 flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 xl:hidden">
             <select className="max-w-[60%] truncate bg-transparent text-sm" value={active ?? ""} onChange={(e) => setThread(e.target.value)} aria-label="Conversation">{threads.map(([t, m]) => <option key={t} value={t}>{m[0].title}</option>)}{active && !threads.some(([t]) => t === active) && <option value={active}>New chat</option>}</select>
-            <button className="btn-ghost py-1 text-xs" onClick={newChat}><MessageSquarePlus size={14} />New</button>
+            <div className="flex gap-1.5">{canSpeak() && <button className={cx("btn-ghost py-1 text-xs", readAloud && "border-accent/60 text-accent-soft")} onClick={toggleRead} aria-pressed={readAloud} aria-label="Read replies aloud">{readAloud ? <Volume2 size={14} /> : <VolumeX size={14} />}{speaking ? "…" : ""}</button>}<button className="btn-ghost py-1 text-xs" onClick={newChat}><MessageSquarePlus size={14} />New</button></div>
           </div>
           <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6" aria-live="polite">
             {!status && <div className="grid h-full place-items-center"><Spinner /></div>}
@@ -287,7 +330,9 @@ export default function Assistant() {
               <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
             </>}
             <textarea className="input max-h-40 min-h-[44px] min-w-0 flex-1 resize-none [overflow-wrap:anywhere]" rows={1} placeholder="Ask, or say what to add (photos too)…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
-            <MicButton disabled={!status || streaming !== null} onText={setInput} />
+            {IS_ARTIFACT || !canRecord() || status?.provider !== "gemini"
+              ? <MicButton disabled={!status || streaming !== null} onText={setInput} />
+              : <VoiceButton disabled={!status || streaming !== null} onText={(t) => send(t, { voice: true })} />}
             {streaming !== null ? <button type="button" className="btn-ghost h-11" onClick={() => abort.current?.abort()} aria-label="Stop"><Square size={15} /></button>
               : <button className="btn-primary h-11" disabled={(!input.trim() && !photos.length) || !status} aria-label="Send"><Send size={15} /></button>}
           </form>

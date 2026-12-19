@@ -127,3 +127,17 @@ export async function geminiJson<T>(system: string, text: string, schemaHint: st
   try { json = JSON.parse(txt); } catch { throw new Error("AI returned an unreadable answer, please try again."); }
   return schema.parse(json);
 }
+
+/** Speech to text: what was said in a short voice message (WAV), written the way the user would type it. */
+export async function geminiTranscribe(audio: InlineImage): Promise<string> {
+  const res = await withFallback((model) => call(`models/${model}:generateContent`, {
+    method: "POST",
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: "Transcribe this voice message exactly, in the language spoken. Moroccan Darija: write it in Latin letters the way Moroccans text (e.g. \"zid sport ghedda f 6 dyal l3chiya\"), keeping French words in French. Arabic: Arabic script. Output only the transcript, nothing else. If nothing is said, output nothing." }] },
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: audio.mime, data: audio.data } }] }],
+      generationConfig: { maxOutputTokens: 2048, temperature: 0 },
+    }),
+  }, 20_000));
+  const out = await res.json() as Chunk;
+  return (out.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "").trim();
+}

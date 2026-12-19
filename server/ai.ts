@@ -73,11 +73,15 @@ Always reply in the language and script of the user's latest message: Moroccan D
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
-export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void, added?: string[] | null) {
+export async function streamChat(userId: string, today: string, messages: ChatMessage[], onText: (t: string) => void, added?: string[] | null, voice = false) {
   const context = await buildContext(userId, today)
     + (added === undefined || added === null ? "" : (added.length
       ? `\n\nAdded to the planner by the app for the latest message:${added.map((a) => `\n- ${a}`).join("")}\n(The app added these just now, because of this message; that is why they already appear in the snapshot above. Confirm them to the user as added now.)`
       : `\n\nAdded to the planner by the app for the latest message: nothing.`));
+  if (voice && messages.length) {
+    const last = messages[messages.length - 1];
+    messages = [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n[Note from the app: the user is speaking by voice and your reply will be read aloud. Answer in 1 to 3 short spoken sentences, no lists, no markdown, no emojis. If they speak Moroccan Darija, write your Darija reply in Arabic script so it can be read aloud.]` }];
+  }
   // Also attach the add report to the latest message itself, where the model weighs it most.
   if (added && messages.length) {
     const last = messages[messages.length - 1];

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { PageHeader, Check, cx, Card } from "../components/ui";
-import { useCollection, useSettings, updateItem, createItem, type Item } from "../lib/store";
+import { useCollection, useSettings, updateItem, createItem, deleteItem, toast, type Item } from "../lib/store";
 import { occurrences, CATEGORIES, catColor, type Occurrence } from "../lib/recur";
 import { addDays, fmt, fmtTime, fromMinutes, minutes, nowMinutes, range, startOfWeek, todayKey } from "../lib/dates";
 import { EventForm, type EventDraft } from "../components/EventForm";
@@ -14,7 +14,9 @@ type Placed = Occurrence & { top: number; height: number; col: number; cols: num
 function layout(list: Occurrence[], startHour: number): Placed[] {
   const timed = list.filter((o) => o.time).map((o) => {
     const s = minutes(o.time)!; const e = Math.max(s + 20, minutes(o.end) ?? s + 60);
-    return { ...o, s, e, top: ((s - startHour * 60) / 60) * HOUR, height: ((e - s) / 60) * HOUR, col: 0, cols: 1 };
+    // Events before the first visible hour are pinned to the top instead of being drawn off-screen.
+    const vs = Math.max(s, startHour * 60), ve = Math.max(e, vs + 20);
+    return { ...o, s, e, top: ((vs - startHour * 60) / 60) * HOUR, height: ((ve - vs) / 60) * HOUR, col: 0, cols: 1 };
   }).sort((a, b) => a.s - b.s);
   // greedy column packing within overlap clusters
   let cluster: typeof timed = [];
@@ -60,17 +62,21 @@ export default function Week() {
     const col = (el.scrollWidth - 52) / 7;
     el.scrollTo({ left: i < 0 ? 0 : Math.max(0, 52 + col * i - (el.clientWidth - col) / 2), behavior: "auto" });
   }, [days[0]]); // eslint-disable-line
-  const drag = useRef<{ o: Occurrence; x: number; y: number; moved: boolean; el: HTMLElement } | null>(null);
+  const drag = useRef<{ o: Occurrence; x: number; y: number; moved: boolean; el: HTMLElement; touch: boolean } | null>(null);
 
+  // Dragging moves events with a mouse or pen. On a phone a finger on an event only scrolls the week or opens
+  // the event on a tap, so a swipe can never move something by accident.
   const onDown = (e: React.PointerEvent, o: Occurrence) => {
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { o, x: e.clientX, y: e.clientY, moved: false, el: e.currentTarget as HTMLElement };
+    const touch = e.pointerType === "touch";
+    if (!touch) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { o, x: e.clientX, y: e.clientY, moved: false, el: e.currentTarget as HTMLElement, touch };
   };
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current; if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (Math.abs(dx) + Math.abs(dy) > 5) d.moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
+    if (d.moved && d.touch) { drag.current = null; return; } // a swipe: let it scroll
     if (d.moved) d.el.style.transform = `translate(${dx}px, ${dy}px)`;
   };
   const onUp = async (e: React.PointerEvent) => {
@@ -78,17 +84,29 @@ export default function Week() {
     d.el.style.transform = "";
     if (!d.moved) { open(d.o); return; }
     const colW = (grid.current?.getBoundingClientRect().width ?? 700) / 7;
-    const dDays = Math.round((e.clientX - d.x) / colW);
+    const dDays = Math.max(-6, Math.min(6, Math.round((e.clientX - d.x) / colW)));
     const dMin = Math.round(((e.clientY - d.y) / HOUR) * 60 / 15) * 15;
     const s0 = minutes(d.o.time)!, dur = (minutes(d.o.end) ?? s0 + 60) - s0;
-    const ns = Math.max(0, Math.min(24 * 60 - 15, s0 + dMin));
+    const ns = Math.max(startHour * 60, Math.min(24 * 60 - 15, s0 + dMin)); // stay inside the visible hours
     const date = addDays(d.o.date, dDays), time = fromMinutes(ns), end = fromMinutes(Math.min(1439, ns + dur));
-    if (isWorkout(d.o)) await updateItem(d.o.item.id, { data: { date, time } });
-    else if (d.o.recurring) {
+    if (date === d.o.date && time === d.o.time) return;
+    const it = d.o.item;
+    const label = `Moved “${it.title}” to ${fmt(date, { weekday: "short", day: "numeric" })} ${fmtTime(time)}`;
+    if (isWorkout(d.o)) {
+      const before = { date: it.data.date, time: it.data.time ?? null };
+      await updateItem(it.id, { data: { date, time } });
+      toast(label, "ok", { label: "Undo", run: () => updateItem(it.id, { data: before }) });
+    } else if (d.o.recurring) {
       // move this occurrence only: exclude it from the series and create a one-off copy
-      await updateItem(d.o.item.id, { data: { exdates: [...(d.o.item.data.exdates ?? []), d.o.date] } });
-      await createItem({ collection: "events", title: d.o.item.title, data: { ...d.o.item.data, date, time, end, repeat: "none", exdates: [], until: null } });
-    } else await updateItem(d.o.item.id, { data: { date, time, end } });
+      const exBefore = it.data.exdates ?? [];
+      await updateItem(it.id, { data: { exdates: [...exBefore, d.o.date] } });
+      const copy = await createItem({ collection: "events", title: it.title, data: { ...it.data, date, time, end, repeat: "none", exdates: [], until: null } });
+      toast(label, "ok", { label: "Undo", run: async () => { await updateItem(it.id, { data: { exdates: exBefore } }); if (copy) await deleteItem(copy.id, { undo: false }); } });
+    } else {
+      const before = { date: it.data.date, time: it.data.time ?? null, end: it.data.end ?? null };
+      await updateItem(it.id, { data: { date, time, end } });
+      toast(label, "ok", { label: "Undo", run: () => updateItem(it.id, { data: before }) });
+    }
   };
   const slotClick = (day: string, e: React.MouseEvent) => {
     const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
@@ -100,7 +118,7 @@ export default function Week() {
 
   return (
     <div>
-      <PageHeader title="My week" tagline="Drag an event to move it. Click an empty slot to add one."
+      <PageHeader title="My week" tagline="Tap an event to edit it, or tap an empty slot to add one. On a computer you can also drag events."
         actions={<>
           <button className="btn-ghost" onClick={() => setDump(!dump)}><Sparkles size={15} />Clear your head</button>
           <button className="btn-primary" onClick={() => setEdit({ draft: { date: today } })}><Plus size={16} />Event</button>
@@ -152,7 +170,7 @@ export default function Week() {
                     {layout(occ.filter((o) => o.date === d), startHour).map((o) => (
                       <div key={o.item.id + o.date} onPointerDown={(e) => onDown(e, o)} onClick={(e) => e.stopPropagation()} role="button" tabIndex={0} aria-label={`${o.item.title} ${fmtTime(o.time)}`}
                         onKeyDown={(e) => e.key === "Enter" && open(o)}
-                        className="absolute z-[5] cursor-grab touch-none select-none overflow-hidden rounded-xl border border-white/30 px-2 py-1 text-ink-950 shadow-lg transition-shadow hover:shadow-glow active:cursor-grabbing"
+                        className="absolute z-[5] cursor-grab select-none [touch-action:pan-x_pan-y] overflow-hidden rounded-xl border border-white/30 px-2 py-1 text-ink-950 shadow-lg transition-shadow hover:shadow-glow active:cursor-grabbing"
                         style={{ top: o.top, height: Math.max(22, o.height - 2), left: `calc(${(o.col / o.cols) * 100}% + 2px)`, width: `calc(${100 / o.cols}% - 4px)`, background: `linear-gradient(160deg, ${catColor(o.item.data.category)}, ${catColor(o.item.data.category)}cc)` }}>
                         <div className="truncate text-[12px] font-bold leading-tight">{isWorkout(o) ? "🏋 " : ""}{o.item.title}</div>
                         {o.height > 32 && <div className="truncate text-[10px] font-medium opacity-75">{fmtTime(o.time)}{o.end ? ` – ${fmtTime(o.end)}` : ""}{o.recurring ? " · ↻" : ""}</div>}

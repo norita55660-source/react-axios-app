@@ -8,7 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { db, stmt, migrate } from "./db.js";
 import { requireAuth, setSession, clearSession, rateLimit, loadSecret, type AuthedRequest } from "./auth.js";
 import { aiConfigured, aiProvider, aiModel, streamChat, sortBrainDump, organize } from "./ai.js";
-import { geminiAllModels, GeminiError } from "./gemini.js";
+import { geminiAllModels, geminiTranscribe, GeminiError } from "./gemini.js";
 
 /** Resolves once the database is migrated and the session secret is loaded; retried on the next request if it failed. */
 let init: Promise<void> | null = null;
@@ -260,13 +260,13 @@ app.get("/api/ai/status", h(async (_req, res) => res.json({ configured: aiConfig
 app.get("/api/ai/models", h(async (_req, res) => res.json(aiProvider() === "gemini" ? await geminiAllModels().catch((e) => ({ error: String(e?.message ?? e) })) : {})));
 app.post("/api/ai/chat", rateLimit(30, 60_000), h(async (req, res) => {
   if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
-  const { today, messages, added } = Today.extend({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(20000) })).min(1).max(60), added: z.array(z.string().max(300)).max(50).nullable().optional() }).parse(req.body);
+  const { today, messages, added, voice } = Today.extend({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(20000) })).min(1).max(60), added: z.array(z.string().max(300)).max(50).nullable().optional(), voice: z.boolean().optional() }).parse(req.body);
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.flushHeaders();
   const send = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
   try {
-    await streamChat(uidOf(req), today, messages, (text) => send({ text }), added);
+    await streamChat(uidOf(req), today, messages, (text) => send({ text }), added, voice);
     send({ done: true });
   } catch (e) {
     console.error(e);
@@ -280,6 +280,11 @@ app.post("/api/ai/sort", rateLimit(20, 60_000), h(async (req, res) => {
   try { res.json({ items: await sortBrainDump(uidOf(req), today, weekday, text, mode) }); } catch (e) { console.error(e); aiError(res, e); }
 }));
 
+app.post("/api/ai/transcribe", rateLimit(30, 60_000), h(async (req, res) => {
+  if (aiProvider() !== "gemini") return res.status(501).json({ error: "Voice messages need the Gemini key on the server." });
+  const { mime, data } = z.object({ mime: z.enum(["audio/wav", "audio/mp3", "audio/mpeg", "audio/aac", "audio/ogg", "audio/flac"]), data: z.string().min(10).max(3_500_000) }).parse(req.body);
+  try { res.json({ text: await geminiTranscribe({ mime, data }) }); } catch (e) { console.error(e); aiError(res, e); }
+}));
 app.post("/api/ai/organize", rateLimit(20, 60_000), h(async (req, res) => {
   if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
   const { today, weekday, text, catalog, images } = Today.extend({
