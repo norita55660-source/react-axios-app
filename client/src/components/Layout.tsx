@@ -186,7 +186,9 @@ export function Layout({ children }: { children: ReactNode }) {
       </AnimatePresence>
 
       <div className={cx("relative z-10 transition-all", collapsed ? "lg:pl-[88px]" : "lg:pl-[264px]")}>
-        <header className="sticky top-0 z-20 px-3 pt-[max(env(safe-area-inset-top),.5rem)] sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-20 px-3 pb-2 pt-[max(env(safe-area-inset-top),.5rem)] sm:px-6 lg:px-8">
+          {/* Frosted band behind the bar (status-bar area included), fading out downwards: content scrolling up disappears under it. */}
+          <div aria-hidden className="header-veil pointer-events-none absolute inset-x-0 top-0 -z-10 h-[calc(100%+28px)]" />
           <div className="glass mx-auto mt-1 flex max-w-[1400px] items-center gap-2 rounded-full px-2 py-1.5">
             <button className="btn-icon lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu size={19} /></button>
             <div className="hidden items-center gap-2 pl-2 text-sm text-white/60 sm:flex">{current && <><current.icon size={15} />{current.label}</>}</div>
@@ -205,6 +207,7 @@ export function Layout({ children }: { children: ReactNode }) {
         </main>
       </div>
 
+      <div aria-hidden className="footer-veil pointer-events-none fixed inset-x-0 bottom-0 z-30 h-28 lg:hidden" />
       <nav className="glass pb-safe fixed inset-x-2 bottom-2 z-40 flex items-center justify-around rounded-[26px] px-1 pt-1.5 lg:hidden" aria-label="Quick navigation">
         {mobile.map((m) => (
           <NavLink key={m.id} to={`/${m.id === "dashboard" ? "" : m.id}`} end className={({ isActive }) => cx("flex min-w-[56px] flex-col items-center gap-0.5 rounded-2xl px-2 py-1 text-[10px] font-semibold", isActive ? "text-white" : "text-white/50")}>
