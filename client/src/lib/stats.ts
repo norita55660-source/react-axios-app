@@ -37,7 +37,8 @@ export function rate(logs: Logs, items: Item[], days: number, end = todayKey()) 
   for (let i = 0; i < days; i++) {
     const d = addDays(end, -i);
     for (const it of items) {
-      if (it.created_at.slice(0, 10) > d || !scheduledOn(it, d)) continue;
+      const from = [it.created_at.slice(0, 10), it.data?.start as string | undefined].filter(Boolean).sort()[0]!;
+      if (from > d || !scheduledOn(it, d)) continue;
       total++; if (has(logs, it.id, d)) done++;
     }
   }

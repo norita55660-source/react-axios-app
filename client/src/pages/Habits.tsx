@@ -21,15 +21,37 @@ export const HABIT_FIELDS: Field[] = [
 ];
 const MEDALS = [1, 3, 7, 14, 30, 60, 90, 180, 365];
 
-function Heatmap({ h, weeks = 12 }: { h: Item; weeks?: number }) {
+const CHALLENGE = 30;
+/** Day 1 of the habit's current 30-day challenge (set when it starts again, else the day it was created). */
+const startOf = (h: Item) => (h.data.start as string | undefined) ?? h.created_at.slice(0, 10);
+
+/**
+ * The 30-day challenge: one box per day, numbered 1–30 from the start, with the date under it. Tap a past box to
+ * fix it; today is outlined; days still to come are faded; rest days (habit not planned that weekday) are dashed.
+ */
+function ThirtyDays({ h }: { h: Item }) {
   const logs = useLogs();
-  const start = startOfWeek(addDays(todayKey(), -(weeks - 1) * 7), 1);
+  const today = todayKey();
+  const start = startOf(h);
+  const days = Array.from({ length: CHALLENGE }, (_, i) => addDays(start, i));
   return (
-    <div className="grid grid-flow-col grid-rows-7 gap-[3px]" aria-label={`${weeks}-week history`}>
-      {Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i)).map((d) => {
-        const on = has(logs, h.id, d); const future = d > todayKey();
-        return <button key={d} disabled={future} title={fmt(d, { weekday: "short", day: "numeric", month: "short" })} aria-label={`${fmt(d, { day: "numeric", month: "short" })} ${on ? "done" : "not done"}`}
-          onClick={() => setLog(h.id, d, on ? null : 1)} className={cx("aspect-square w-full min-w-[9px] rounded-[3px] transition hover:scale-125", future ? "bg-transparent" : on ? "bg-accent shadow-[0_0_6px_rgb(var(--accent)/.7)]" : scheduledOn(h, d) ? "bg-white/[.12]" : "bg-white/[.04]")} />;
+    <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-10" aria-label="30-day challenge">
+      {days.map((d, i) => {
+        const on = has(logs, h.id, d), future = d > today, rest = !scheduledOn(h, d);
+        return (
+          <button key={d} disabled={future} onClick={() => setLog(h.id, d, on ? null : 1)}
+            title={fmt(d, { weekday: "long", day: "numeric", month: "long" })}
+            aria-label={`Day ${i + 1}, ${fmt(d, { weekday: "short", day: "numeric", month: "short" })}: ${on ? "done" : future ? "to come" : rest ? "rest day" : "not done"}`}
+            className={cx("flex aspect-square flex-col items-center justify-center rounded-xl text-[11px] font-bold leading-none transition active:scale-95",
+              on ? "bg-gradient-to-br from-accent to-accent-2 text-white shadow-[0_0_10px_rgb(var(--accent)/.55)]"
+                : future ? "bg-white/[.03] text-white/25"
+                : rest ? "border border-dashed border-white/15 text-white/35"
+                : "bg-white/[.08] text-white/60 hover:bg-white/15",
+              d === today && "ring-2 ring-white/80")}>
+            {on ? "✓" : i + 1}
+            <span className={cx("mt-0.5 text-[8px] font-medium", on ? "text-white/80" : "text-white/35")}>{fmt(d, { day: "numeric", month: "short" }).replace(".", "")}</span>
+          </button>
+        );
       })}
     </div>
   );
@@ -55,14 +77,35 @@ function HabitCard({ h, onEdit }: { h: Item; onEdit: () => void }) {
     );
   }
   const s = streak(logs, h.id, h);
+  const start = startOf(h);
+  const dayNo = Math.min(CHALLENGE, Math.max(0, diffDays(today, start) + 1)); // today is day N of 30
+  const span = Array.from({ length: CHALLENGE }, (_, i) => addDays(start, i));
+  const planned = span.filter((d) => scheduledOn(h, d));
+  const done = planned.filter((d) => has(logs, h.id, d)).length;
+  const pastPlanned = planned.filter((d) => d <= today).length;
+  const finished = today >= span[CHALLENGE - 1]; // day 30 reached
+  const restart = async () => { if (await askConfirm("Start a new 30 days from today? Your past days stay in your history.")) updateItem(h.id, { data: { start: today, best30: Math.max(done, h.data.best30 ?? 0) } }); };
   return (
     <Card className={cx("flex flex-col transition", on && "shadow-glow")}>
       <div className="flex items-start gap-3">
         <Check size={28} checked={on} onChange={() => toggleLog(h.id)} label={h.title} />
-        <div className="min-w-0 flex-1"><div className={cx("font-semibold", on && "text-white/60 line-through decoration-accent")}>{h.data.icon} {h.title}</div><div className="text-xs text-white/50">{scheduledOn(h, today) ? "Today" : "Rest day today"} · {rate(logs, [h], 30)}% last 30 days</div></div>
-        <ItemMenu id={h.id} onEdit={onEdit} />
+        <div className="min-w-0 flex-1">
+          <div className={cx("font-semibold", on && "text-white/60 line-through decoration-accent")}>{h.data.icon} {h.title}</div>
+          <div className="text-xs text-white/50">{finished ? "30 days finished" : `Day ${dayNo} of ${CHALLENGE}`} · {scheduledOn(h, today) ? (on ? "done today ✓" : "to do today") : "rest day today"}</div>
+        </div>
+        <ItemMenu id={h.id} onEdit={onEdit} extra={[{ label: "Start a new 30 days", icon: <RotateCcw size={14} />, run: restart }]} />
       </div>
-      <div className="my-4"><Heatmap h={h} /></div>
+      <div className="mt-4">
+        <div className="mb-1.5 flex items-baseline justify-between text-xs"><span className="text-white/60"><b className="text-white">{done}</b> / {planned.length} days done</span><span className="text-white/45">{pastPlanned ? Math.round((done / pastPlanned) * 100) : 0}% so far</span></div>
+        <div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gradient-to-r from-accent to-accent-2 transition-all" style={{ width: `${planned.length ? (done / planned.length) * 100 : 0}%` }} /></div>
+      </div>
+      <div className="my-4"><ThirtyDays h={h} /></div>
+      {finished && (
+        <div className="mb-3 rounded-2xl border border-amber-300/30 bg-amber-300/10 p-3 text-sm">
+          <div className="font-semibold text-amber-100">🏆 30 days done: {done}/{planned.length}</div>
+          <button className="btn-primary mt-2 h-9 text-xs" onClick={restart}><RotateCcw size={13} />Start a new 30 days</button>
+        </div>
+      )}
       <div className="mt-auto flex items-center gap-4 text-sm"><span className="flex items-center gap-1 text-orange-200"><Flame size={15} />{s} day streak</span><span className="flex items-center gap-1 text-white/50"><Trophy size={14} />best {bestStreak(logs, h.id, 365, h)}</span></div>
     </Card>
   );
@@ -82,7 +125,7 @@ export default function Habits() {
   const doneToday = due.filter((h) => has(logs, h.id, today)).length;
   return (
     <div>
-      <PageHeader title="My habits" tagline={`${doneToday}/${due.length} today · ${rate(logs, build, 7)}% this week · ${rate(logs, build, 30)}% this month`}
+      <PageHeader title="My habits" tagline={`${doneToday}/${due.length} done today · ${rate(logs, build, 7)}% this week · ${rate(logs, build, 30)}% last 30 days · each habit is a 30-day challenge`}
         actions={<><button className="btn-ghost" onClick={() => setLib(true)}><BookOpen size={15} />Habit library</button><button className="btn-primary" onClick={() => setAdding(true)}><Plus size={16} />New habit</button></>} />
       <Tabs className="mb-5" value={tab} onChange={setTab} tabs={[{ value: "all", label: "All" }, { value: "build", label: "Build" }, { value: "quit", label: "Days without" }]} />
       {shown.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{shown.map((h) => <HabitCard key={h.id} h={h} onEdit={() => setEditing(h)} />)}</div> :
