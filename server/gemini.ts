@@ -110,12 +110,13 @@ export async function geminiStream(system: string, messages: Msg[], onText: (t: 
 }
 
 /** One JSON answer, validated by the caller's schema. */
-export async function geminiJson<T>(system: string, text: string, schemaHint: string, schema: z.ZodType<T>): Promise<T> {
+export type InlineImage = { mime: string; data: string };
+export async function geminiJson<T>(system: string, text: string, schemaHint: string, schema: z.ZodType<T>, images: InlineImage[] = []): Promise<T> {
   const res = await withFallback((model) => call(`models/${model}:generateContent`, {
     method: "POST",
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: `${system}\n\nAnswer with JSON only, matching this shape:\n${schemaHint}` }] },
-      contents: [{ role: "user", parts: [{ text }] }],
+      contents: [{ role: "user", parts: [{ text }, ...images.flatMap((im, i) => [{ text: `Photo ${i}:` }, { inlineData: { mimeType: im.mime, data: im.data } }])] }],
       generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 },
     }),
   }, 20_000));

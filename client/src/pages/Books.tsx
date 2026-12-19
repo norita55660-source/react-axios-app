@@ -9,7 +9,7 @@ import { pct } from "../lib/stats";
 import { todayKey } from "../lib/dates";
 
 const STATUS = [{ value: "want", label: "Want to read" }, { value: "reading", label: "Reading" }, { value: "done", label: "Finished" }];
-const FIELDS: Field[] = [
+export const BOOK_FIELDS: Field[] = [
   { key: "author", label: "Author", type: "text" },
   { key: "status", label: "Status", type: "select", options: STATUS, default: "want" },
   { key: "pages", label: "Total pages", type: "number" },
@@ -102,8 +102,8 @@ export default function Books() {
       <Tabs className="mb-4" value={tab} onChange={setTab} tabs={STATUS.map((s) => ({ value: s.value as "want", label: <>{s.label} <span className="text-white/40">{books.filter((b) => (b.data.status ?? "want") === s.value).length}</span></> }))} />
       {shown.length ? <div className={cx("grid gap-4 md:grid-cols-2 xl:grid-cols-3")}>{shown.map((b) => <BookCard key={b.id} b={b} onEdit={() => setEditing(b)} onNotes={() => setNotes(b)} />)}</div>
         : <Empty icon={tab === "reading" ? <BookOpen /> : <Library />} title={tab === "reading" ? "Nothing on your nightstand" : tab === "want" ? "Your reading list is empty" : "No finished books yet"} action={<button className="btn-primary" onClick={() => setAdding(true)}>Add a book</button>} />}
-      <ItemForm open={adding} onClose={() => setAdding(false)} collection="books" fields={FIELDS} defaults={{ status: tab }} title="Add a book" titleLabel="Title" />
-      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="books" fields={FIELDS} item={editing} title="Edit book" titleLabel="Title" />
+      <ItemForm open={adding} onClose={() => setAdding(false)} collection="books" fields={BOOK_FIELDS} defaults={{ status: tab }} title="Add a book" titleLabel="Title" />
+      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="books" fields={BOOK_FIELDS} item={editing} title="Edit book" titleLabel="Title" />
       <BookNotes book={notes} onClose={() => setNotes(null)} />
     </div>
   );

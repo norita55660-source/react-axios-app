@@ -10,14 +10,14 @@ import { countdown, todayKey } from "../lib/dates";
 
 const STATUS = [{ value: "planning", label: "Planning" }, { value: "active", label: "Active" }, { value: "paused", label: "Paused" }, { value: "done", label: "Done" }];
 const COLORS = [{ value: "#ff4fc8", label: "Pink" }, { value: "#a78bfa", label: "Lavender" }, { value: "#7dd3fc", label: "Sky" }, { value: "#fde68a", label: "Gold" }, { value: "#86efac", label: "Mint" }, { value: "#fb923c", label: "Peach" }];
-const PROJECT_FIELDS: Field[] = [
+export const PROJECT_FIELDS: Field[] = [
   { key: "status", label: "Status", type: "select", options: STATUS, default: "active" },
   { key: "priority", label: "Priority", type: "select", options: [{ value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }] },
   { key: "deadline", label: "Deadline", type: "date" },
   { key: "color", label: "Colour", type: "select", options: COLORS, default: "#ff4fc8" },
   { key: "description", label: "Description", type: "textarea" },
 ];
-const TASK_FIELDS: Field[] = [
+export const PROJECT_TASK_FIELDS: Field[] = [
   { key: "status", label: "Column", type: "select", options: [{ value: "todo", label: "To do" }, { value: "doing", label: "In progress" }, { value: "done", label: "Done" }], default: "todo" },
   { key: "due", label: "Due", type: "date" },
   { key: "notes", label: "Notes", type: "textarea" },
@@ -69,7 +69,7 @@ function Board({ p, back }: { p: Item; back: () => void }) {
           );
         })}
       </div>
-      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="project_tasks" fields={TASK_FIELDS} item={editing} title="Edit task" parentId={p.id} />
+      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="project_tasks" fields={PROJECT_TASK_FIELDS} item={editing} title="Edit task" parentId={p.id} />
       <ItemForm open={editP} onClose={() => setEditP(false)} collection="projects" fields={PROJECT_FIELDS} item={p} title="Edit project" titleLabel="Project name" />
     </div>
   );

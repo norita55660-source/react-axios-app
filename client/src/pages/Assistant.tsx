@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, Mic, MicOff, MessageSquarePlus, Send, Sparkles, Square, Trash2, Undo2, Wand2 } from "lucide-react";
+import { Bot, Check, ImagePlus, Mic, MicOff, MessageSquarePlus, Send, Sparkles, Square, Trash2, Undo2, Wand2, X } from "lucide-react";
 import { PageHeader, Card, Spinner, cx, Empty } from "../components/ui";
 import { useCollection, createItem, createItems, deleteItem, updateItem, toast, type Item } from "../lib/store";
-import { api, IS_ARTIFACT } from "../lib/api";
+import { api, IS_ARTIFACT, shrinkImage, uploadImage } from "../lib/api";
+import { catalogText, toItems, labelOf, type Proposal } from "../lib/catalog";
 import { todayKey, fmt } from "../lib/dates";
 import { DraftChip, toNewItem, type Draft } from "../components/QuickAdd";
 
 const SUGGESTIONS = [
   "Add gym tomorrow at 18:00 and buy groceries",
+  "Add a trip to Istanbul in May, budget 8000, I already saved 2000",
   "What should I focus on today?",
   "Make me a revision plan for my next exam.",
   "How consistent have my habits been this week?",
@@ -55,30 +57,47 @@ async function streamChat(messages: { role: string; content: string }[], onText:
   }
 }
 
-type Added = { id: string; title: string; collection: string; when?: string | null };
+type Added = { id: string; title: string; collection: string; when?: string | null; image?: string | null };
 const KIND_LABEL: Record<string, string> = { tasks: "Task", events: "Event", workouts: "Workout", habits: "Habit", notes: "Note" };
 
-/** Items the user explicitly asked for in this message, added to the planner straight away. */
-async function autoAdd(text: string, signal: AbortSignal): Promise<Added[]> {
+const blobToB64 = (b: Blob) => new Promise<string>((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = ko; r.readAsDataURL(b); });
+
+/**
+ * Everything the user explicitly asked for in this message, filed straight away in the right place in the app
+ * (tasks, calendar, gym, wishlist, travel, vision board, savings, finance, projects…), with their photos attached.
+ */
+async function autoAdd(text: string, signal: AbortSignal, photos: { file: File; url: string }[] = []): Promise<Added[]> {
   const today = todayKey();
-  const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text, today, weekday: fmt(today, { weekday: "long" }), mode: "act" }, signal });
-  if (!items.length || signal.aborted) return [];
-  const created = await createItems(items.map((d) => toNewItem({ ...d, repeat: d.repeat ?? "none" })));
-  return created.map((it) => ({ id: it.id, title: it.title, collection: it.collection, when: [it.data.date ?? it.data.due, it.data.time].filter(Boolean).join(" ") || null }));
+  const weekday = fmt(today, { weekday: "long" });
+  if (IS_ARTIFACT) {
+    const { items } = await api<{ items: Draft[] }>("/ai/sort", { body: { text, today, weekday, mode: "act" }, signal });
+    if (!items.length || signal.aborted) return [];
+    const created = await createItems(items.map((d) => toNewItem({ ...d, repeat: d.repeat ?? "none" })));
+    return created.map((it) => ({ id: it.id, title: it.title, collection: it.collection, when: [it.data.date ?? it.data.due, it.data.time].filter(Boolean).join(" ") || null }));
+  }
+  // Small copies for the AI to look at; the uploaded photos are what gets saved.
+  const images = await Promise.all(photos.map(async (p) => { const b = await shrinkImage(p.file, 768, 0.8); return { mime: b.type === "image/png" || b.type === "image/webp" || b.type === "image/gif" ? b.type : "image/jpeg", data: await blobToB64(b) }; }));
+  const { items } = await api<{ items: Proposal[] }>("/ai/organize", { body: { text, today, weekday, catalog: catalogText(), images }, signal });
+  if (signal.aborted) return [];
+  const { items: ready, skipped } = toItems(items, photos.map((p) => p.url));
+  if (skipped.length) toast(`Couldn't place: ${skipped.join(", ")}`, "error");
+  if (!ready.length) return [];
+  const created = await createItems(ready);
+  return created.map((it) => ({ id: it.id, title: it.title, collection: it.collection, when: [it.data.date ?? it.data.due ?? it.data.start ?? it.data.deadline, it.data.time].filter(Boolean).join(" ") || null, image: (Object.values(it.data).find((v) => typeof v === "string" && v.startsWith("/api/files/")) as string | undefined) ?? null }));
 }
 
 function AddedList({ msg }: { msg: Item }) {
   const added = (msg.data.added ?? []) as Added[];
   if (!added.length) return null;
   const undo = async () => {
-    for (const a of added) await deleteItem(a.id, { undo: false });
+    for (const a of [...added].reverse()) await deleteItem(a.id, { undo: false }); // sub-items first
     await updateItem(msg.id, { data: { added: [] } });
     toast("Removed from your planner");
   };
   return (
     <div className="mt-2 rounded-2xl border border-emerald-300/25 bg-emerald-400/10 p-2.5 text-xs">
       <div className="mb-1 flex items-center justify-between gap-2"><span className="font-semibold text-emerald-200"><Check size={12} className="inline" /> Added to your planner</span><button className="flex items-center gap-1 text-white/60 hover:text-white" onClick={undo}><Undo2 size={12} />Undo</button></div>
-      <ul className="space-y-0.5">{added.map((a) => <li key={a.id}>{a.title} <span className="text-white/45">· {KIND_LABEL[a.collection] ?? a.collection}{a.when ? ` · ${a.when}` : ""}</span></li>)}</ul>
+      <ul className="space-y-1">{added.map((a) => <li key={a.id} className="flex items-center gap-2">{a.image && <img src={a.image} alt="" className="h-7 w-7 shrink-0 rounded-md object-cover" />}<span className="min-w-0">{a.title} <span className="text-white/45">· {KIND_LABEL[a.collection] ?? labelOf(a.collection)}{a.when ? ` · ${a.when}` : ""}</span></span></li>)}</ul>
     </div>
   );
 }
@@ -152,6 +171,18 @@ export default function Assistant() {
   const active = thread ?? threads[0]?.[0] ?? null;
   const msgs = threads.find(([t]) => t === active)?.[1] ?? [];
   const [input, setInput] = useState("");
+  // Photos attached to the next message: uploaded at once (shrunk), sent to the AI with the text.
+  const [photos, setPhotos] = useState<{ key: string; file: File; url: string | null; preview: string }[]>([]);
+  const pick = useRef<HTMLInputElement>(null);
+  const addPhotos = (files: FileList | null) => {
+    const list = [...(files ?? [])].filter((f) => f.type.startsWith("image/")).slice(0, 8 - photos.length);
+    for (const file of list) {
+      const key = crypto.randomUUID(), preview = URL.createObjectURL(file);
+      setPhotos((ps) => [...ps, { key, file, url: null, preview }]);
+      uploadImage(file).then(({ url }) => setPhotos((ps) => ps.map((p) => (p.key === key ? { ...p, url } : p))))
+        .catch((e) => { toast(e instanceof Error ? e.message : "Upload failed", "error"); setPhotos((ps) => ps.filter((p) => p.key !== key)); });
+    }
+  };
   const [streaming, setStreaming] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -160,25 +191,28 @@ export default function Assistant() {
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs.length, streaming]);
 
   const send = async (text: string) => {
-    const content = text.trim(); if (!content || streaming !== null) return;
+    const photosNow = photos.filter((p) => p.url);
+    if (photos.some((p) => !p.url)) { toast("Wait for the photos to finish uploading", "error"); return; }
+    const typed = text.trim(); if ((!typed && !photosNow.length) || streaming !== null) return;
+    const content = typed || "Add these photos where they belong.";
     const t = active ?? crypto.randomUUID();
-    setThread(t); setInput(""); setStreaming("");
-    const history = [...msgs.map((m) => ({ role: m.data.role as string, content: m.data.content as string })), { role: "user", content }].slice(-40);
+    setThread(t); setInput(""); setPhotos([]); setStreaming("");
+    const history = [...msgs.map((m) => ({ role: m.data.role as string, content: m.data.content as string })), { role: "user", content: photosNow.length ? `${content}\n[${photosNow.length} photo(s) attached]` : content }].slice(-40);
     while (history.length && history[0].role !== "user") history.shift();
-    const userSaved = createItem({ collection: "ai_messages", title: content.slice(0, 80), data: { role: "user", content, thread: t } });
+    const userSaved = createItem({ collection: "ai_messages", title: content.slice(0, 80), data: { role: "user", content, thread: t, images: photosNow.map((p) => p.url) } });
     const ctrl = new AbortController(); abort.current = ctrl;
     // Never spin forever: give up after 70 s (Stop cancels at once).
     const limit = setTimeout(() => ctrl.abort(new DOMException("timeout", "TimeoutError")), 70_000);
     let out = "";
     // First add whatever the message explicitly asks for, then tell the AI exactly what was added
     // (or that adding failed), so its reply never claims something that isn't in the planner.
-    const adding = autoAdd(content, ctrl.signal).catch((e) => {
+    const adding = autoAdd(content, ctrl.signal, photosNow as { file: File; url: string }[]).catch((e) => {
       if (!ctrl.signal.aborted) toast(`Couldn't add to your planner: ${e instanceof Error ? e.message : "AI failed"}`, "error");
       return [] as Added[];
     });
     try {
       const done = await adding;
-      const report = done.map((a) => `${KIND_LABEL[a.collection] ?? a.collection}: ${a.title}${a.when ? ` (${a.when})` : ""}`);
+      const report = done.map((a) => `${KIND_LABEL[a.collection] ?? labelOf(a.collection)}: ${a.title}${a.when ? ` (${a.when})` : ""}`);
       await streamChat(history, (s) => { out += s; setStreaming(out); }, ctrl.signal, report);
     } catch (e) {
       if (ctrl.signal.reason instanceof DOMException && ctrl.signal.reason.name === "TimeoutError") toast("The AI took too long. Try again in a minute.", "error");
@@ -204,7 +238,7 @@ export default function Assistant() {
   const shown = msgs;
   return (
     <div>
-      <PageHeader eyebrow="AI Assistant" title={`Plan smarter with ${aiName}`} tagline="Talk or type. It reads your planner to answer, and adds what you ask for (tasks, events, habits, notes) by itself. Conversations are saved to your account." />
+      <PageHeader eyebrow="AI Assistant" title={`Plan smarter with ${aiName}`} tagline="Talk, type or send photos. It reads your planner to answer, and files what you ask for in the right place (tasks, calendar, gym, wishlist, travel, vision board, savings, projects…). Conversations are saved to your account." />
       <div className="grid gap-5 xl:grid-cols-[220px_1fr_320px]">
         <aside className="hidden space-y-2 xl:block">
           <button className="btn-primary w-full" onClick={newChat}><MessageSquarePlus size={15} />New chat</button>
@@ -230,17 +264,32 @@ export default function Assistant() {
             )}
             {shown.map((m) => (
               <div key={m.id} className={cx("flex", m.data.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cx("min-w-0 max-w-[85%] rounded-3xl px-4 py-3 [overflow-wrap:anywhere]", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <p className="whitespace-pre-wrap text-sm">{m.data.content}</p> : <><Markdown text={m.data.content} /><AddedList msg={m} /></>}</div>
+                <div className={cx("min-w-0 max-w-[85%] rounded-3xl px-4 py-3 [overflow-wrap:anywhere]", m.data.role === "user" ? "bg-gradient-to-br from-accent/80 to-accent-2/80 text-white" : "glass-inset")}>{m.data.role === "user" ? <>{Array.isArray(m.data.images) && m.data.images.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5">{(m.data.images as string[]).map((u) => <img key={u} src={u} alt="" className="h-20 w-20 rounded-xl object-cover" />)}</div>}<p className="whitespace-pre-wrap text-sm">{m.data.content}</p></> : <><Markdown text={m.data.content} /><AddedList msg={m} /></>}</div>
               </div>
             ))}
             {streaming !== null && <div className="flex"><div className="glass-inset min-w-0 max-w-[85%] rounded-3xl px-4 py-3 [overflow-wrap:anywhere]">{streaming ? <Markdown text={streaming} /> : <Spinner className="h-4 w-4" />}</div></div>}
             <div ref={end} />
           </div>
-          <form className="flex items-end gap-2 border-t border-white/10 p-3" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-            <textarea className="input max-h-40 min-h-[44px] min-w-0 flex-1 resize-none [overflow-wrap:anywhere]" rows={1} placeholder="Ask, or say what to add: “zid sport ghedda 18h”…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
+          {photos.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto border-t border-white/10 px-3 pt-3">
+              {photos.map((p) => (
+                <div key={p.key} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl">
+                  <img src={p.preview} alt="" className="h-full w-full object-cover" />
+                  {!p.url && <div className="absolute inset-0 grid place-items-center bg-black/50"><Spinner className="h-4 w-4 text-white" /></div>}
+                  <button type="button" aria-label="Remove photo" className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-black/70" onClick={() => setPhotos((ps) => ps.filter((x) => x.key !== p.key))}><X size={12} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <form className={cx("flex items-end gap-2 p-3", !photos.length && "border-t border-white/10")} onSubmit={(e) => { e.preventDefault(); send(input); }}>
+            {!IS_ARTIFACT && <>
+              <button type="button" className="btn-icon h-11 w-11 shrink-0" aria-label="Attach photos" disabled={!status || streaming !== null || photos.length >= 8} onClick={() => pick.current?.click()}><ImagePlus size={18} /></button>
+              <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
+            </>}
+            <textarea className="input max-h-40 min-h-[44px] min-w-0 flex-1 resize-none [overflow-wrap:anywhere]" rows={1} placeholder="Ask, or say what to add (photos too)…" value={input} disabled={!status} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }} aria-label="Message" />
             <MicButton disabled={!status || streaming !== null} onText={setInput} />
             {streaming !== null ? <button type="button" className="btn-ghost h-11" onClick={() => abort.current?.abort()} aria-label="Stop"><Square size={15} /></button>
-              : <button className="btn-primary h-11" disabled={!input.trim() || !status} aria-label="Send"><Send size={15} /></button>}
+              : <button className="btn-primary h-11" disabled={(!input.trim() && !photos.length) || !status} aria-label="Send"><Send size={15} /></button>}
           </form>
         </div>
         <div className="space-y-5">

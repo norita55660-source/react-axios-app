@@ -40,7 +40,7 @@ function Profile() {
   return (
     <Section id="profile" title="Profile">
       <div className="flex flex-col gap-5 sm:flex-row">
-        <div className="w-32 shrink-0"><ImageInput value={user.avatar} onChange={(avatar) => updateProfile({ avatar })} className="aspect-square rounded-full" /></div>
+        <div className="shrink-0"><ImageInput round value={user.avatar} onChange={(avatar) => updateProfile({ avatar })} /></div>
         <div className="flex-1 space-y-3">
           <FieldWrap label="Name"><div className="flex gap-2"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /><button className="btn-primary" disabled={!name.trim() || name === user.name} onClick={() => updateProfile({ name: name.trim() })}>Save</button></div></FieldWrap>
           {!IS_ARTIFACT && <FieldWrap label="Email"><input className="input opacity-60" value={user.email} disabled /></FieldWrap>}

@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { db } from "./db.js";
-import { geminiConfigured, geminiModel, geminiStream, geminiJson } from "./gemini.js";
+import { geminiConfigured, geminiModel, geminiStream, geminiJson, type InlineImage } from "./gemini.js";
 
 /**
  * Real AI integration. The key never leaves the server.
@@ -181,4 +181,67 @@ export async function sortBrainDump(userId: string, today: string, weekday: stri
   let json: unknown;
   try { json = JSON.parse(txt); } catch { throw new Error("AI returned an unreadable answer, please try again."); }
   return SortResult.parse(json).items;
+}
+
+// ───────── Organize: one message (with photos) → items anywhere in the app ─────────
+const ORGANIZE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["items"],
+  properties: {
+    items: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["ref", "collection", "title", "fields", "image", "parent", "done"],
+        properties: {
+          ref: { type: "string", description: "short id like a1, used by sub-items as parent" },
+          collection: { type: "string" },
+          title: { type: "string" },
+          fields: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "value"], properties: { key: { type: "string" }, value: { type: "string" } } } },
+          image: { type: ["integer", "null"], description: "number of the attached photo for this item" },
+          parent: { type: ["string", "null"], description: "ref of the parent item created in this same answer" },
+          done: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+const Proposal = z.object({
+  ref: z.string().nullable().optional(), collection: z.string(), title: z.string(),
+  fields: z.array(z.object({ key: z.string(), value: z.union([z.string(), z.number(), z.boolean()]).transform(String) })).default([]),
+  image: z.number().int().nullable().optional(), parent: z.string().nullable().optional(), done: z.boolean().nullable().optional(),
+});
+const OrganizeResult = z.object({ items: z.array(Proposal) });
+
+const ORGANIZE_INSTRUCTIONS = `You file things into the user's life planner app. Read their message (and the attached photos, numbered from 0) and return every item they explicitly ask to add, save, plan, track or remember, each in the best place from the catalog below. One message can hold many items for different places: split them.
+Rules:
+- Use only collections and field keys from the catalog; for [a|b|c] fields use one of those values exactly. Dates YYYY-MM-DD (resolve "ghedda", "demain", weekdays… against the date table), times HH:MM, amounts as plain numbers.
+- Attach a photo with "image": its number, to the item it belongs to (wishlist item, trip, vision board picture, savings goal, recipe…). A photo the user just wants on their vision board goes to "vision" with kind image. Never invent photos.
+- Put a description, link, price, budget, country etc. into the matching field; extra details go in notes/description if that field exists.
+- A trip/voyage goes to "trips" (with its photo, dates, budget). If they also mention money saved for it or a savings target, ALSO add a "savings_goals" item for it (target = the budget) with a "deposits" child for the money already saved.
+- Money already saved for something ("I already have 2000") → a "deposits" item whose parent is the savings goal (give the goal a ref).
+- Sub-items (project tasks, goal steps, deposits, checklist entries) need "parent" = the ref of a parent item in this same answer.
+- Questions, chit-chat, feelings and advice requests are not items. If nothing should be added, return {"items":[]}.
+- Keep titles short, in the user's language. Never add things they did not ask for.`;
+
+export async function organize(today: string, weekday: string, text: string, catalog: string, images: InlineImage[]) {
+  const system = `${ORGANIZE_INSTRUCTIONS}\nToday is ${weekday} ${today}.\n${dateTable(today)}\nCatalog (collection — where (what): fields):\n${catalog}`;
+  const prompt = `${text || "(no text)"}${images.length ? `\n\n${images.length} photo(s) attached, numbered 0 to ${images.length - 1}.` : ""}`;
+  if (aiProvider() === "gemini") return (await geminiJson(system, prompt, JSON.stringify(ORGANIZE_SCHEMA), OrganizeResult, images)).items;
+  const res = await getClient().beta.messages.create({
+    model: AI_MODEL,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: ORGANIZE_SCHEMA } },
+    system,
+    messages: [{ role: "user", content: [
+      ...images.flatMap((im, i) => [{ type: "text", text: `Photo ${i}:` }, { type: "image", source: { type: "base64", media_type: im.mime, data: im.data } }]),
+      { type: "text", text: prompt },
+    ] }],
+  } as never) as unknown as { stop_reason: string; content: { type: string; text?: string }[] };
+  if (res.stop_reason === "refusal") throw new Error("The assistant declined this request.");
+  const txt = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  let json: unknown;
+  try { json = JSON.parse(txt); } catch { throw new Error("AI returned an unreadable answer, please try again."); }
+  return OrganizeResult.parse(json).items;
 }

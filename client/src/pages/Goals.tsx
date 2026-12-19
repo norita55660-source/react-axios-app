@@ -13,7 +13,7 @@ import { Safe3D, BadgeWall } from "../components/three/Lazy3D";
 import type { Field } from "../modules/defs";
 
 const AREAS = ["Body", "Mind", "Love", "Family & friends", "Money", "Career", "Studies", "Spirituality", "Fun", "Home"];
-const FIELDS: Field[] = [
+export const GOAL_FIELDS: Field[] = [
   { key: "term", label: "Horizon", type: "select", options: [{ value: "short", label: "Short-term (≤ 3 months)" }, { value: "medium", label: "Medium-term (this year)" }, { value: "long", label: "Long-term (1–5 years)" }], default: "medium" },
   { key: "area", label: "Life area", type: "select", options: AREAS.map((a) => ({ value: a.toLowerCase(), label: a })) },
   { key: "deadline", label: "Deadline", type: "date" },
@@ -126,8 +126,8 @@ export default function Goals() {
       {tab === "wheel" ? <LifeWheel /> : tab === "badges" ? <Achievements /> : shown.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{shown.map((g) => <GoalCard key={g.id} g={g} onEdit={() => setEditing(g)} />)}</div>
       ) : <Empty icon={<Target />} title={tab === "achieved" ? "No goals achieved yet — soon!" : "No goals here yet"} hint="Write the goal, then break it into small steps. Progress updates automatically." action={tab !== "achieved" ? <button className="btn-primary" onClick={() => setAdding(true)}>Add a goal</button> : undefined} />}
-      <ItemForm open={adding} onClose={() => setAdding(false)} collection="goals" fields={FIELDS} defaults={{ term: ["short", "medium", "long"].includes(tab) ? tab : "medium" }} title="New goal" titleLabel="Goal" />
-      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="goals" fields={FIELDS} item={editing} title="Edit goal" titleLabel="Goal" />
+      <ItemForm open={adding} onClose={() => setAdding(false)} collection="goals" fields={GOAL_FIELDS} defaults={{ term: ["short", "medium", "long"].includes(tab) ? tab : "medium" }} title="New goal" titleLabel="Goal" />
+      <ItemForm open={!!editing} onClose={() => setEditing(null)} collection="goals" fields={GOAL_FIELDS} item={editing} title="Edit goal" titleLabel="Goal" />
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { todayKey, fmt, monthKey, fromKey, toKey } from "../lib/dates";
 import { pct } from "../lib/stats";
 
 export const EXPENSE_CATS = ["Food & groceries", "Restaurants & cafés", "Transport", "Rent & bills", "Shopping", "Beauty & self-care", "Health", "Education", "Subscriptions", "Gifts", "Travel", "Outings", "Family", "Charity / sadaqa", "Other"];
-const INCOME_CATS = ["Salary", "Freelance", "Business", "Allowance", "Scholarship", "Gift", "Refund", "Other"];
+export const INCOME_CATS = ["Salary", "Freelance", "Business", "Allowance", "Scholarship", "Gift", "Refund", "Other"];
 const METHODS = ["Cash", "Card", "Transfer", "Other"];
 
 const shiftMonth = (m: string, d: number) => { const x = fromKey(`${m}-01`); x.setMonth(x.getMonth() + d); return toKey(x).slice(0, 7); };

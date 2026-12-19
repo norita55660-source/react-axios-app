@@ -29,6 +29,9 @@ before(async () => {
         res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Safi, " }] } }] })}\r\n\r\n`);
         return res.end(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "zedt sport." }] }, finishReason: "STOP" }] })}\r\n\r\n`);
       }
+      if (req.url!.includes(":generateContent") && raw.includes("You file things")) return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [
+        { ref: "t1", collection: "trips", title: "Istanbul", fields: [{ key: "start", value: "2027-05-01" }, { key: "budget", value: 8000 }], image: 0, parent: null, done: false },
+      ] }) }] } }] }));
       if (req.url!.includes(":generateContent")) return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [{ kind: "event", title: "Sport", date: "2026-12-19", time: "18:00" }] }) }] } }] }));
       res.statusCode = 404; res.end("{}");
     });
@@ -85,4 +88,19 @@ test("Gemini: the reply is told exactly what the app added", async () => {
     assert.match(sys, expect);
     assert.match(sys, /Never say something was added if it is not in that list/);
   }
+});
+
+test("Gemini: organize sends photos inline and returns placed items", async () => {
+  const reg = await fetch(`${BASE}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "g4@test.dev", password: "password123" }) });
+  const Cookie = reg.headers.get("set-cookie")!.split(";")[0];
+  seen.length = 0;
+  const r = await fetch(`${BASE}/ai/organize`, { method: "POST", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify({ today: "2026-12-19", weekday: "Saturday", text: "zid voyage l Istanbul f May, budget 8000", catalog: "trips — Travel › Trips (trip): start(date), budget(money), image(image)", images: [{ mime: "image/jpeg", data: "aGVsbG8=" }] }) });
+  assert.equal(r.status, 200);
+  const { items } = await r.json();
+  assert.equal(items[0].collection, "trips");
+  assert.deepEqual(items[0].fields, [{ key: "start", value: "2027-05-01" }, { key: "budget", value: "8000" }]); // numbers come back as text
+  const req = seen.find((s) => s.path.includes(":generateContent"))!;
+  const parts = req.body.contents[0].parts;
+  assert.deepEqual(parts[2], { inlineData: { mimeType: "image/jpeg", data: "aGVsbG8=" } });
+  assert.match(req.body.systemInstruction.parts[0].text, /Catalog[^]*trips — Travel/);
 });

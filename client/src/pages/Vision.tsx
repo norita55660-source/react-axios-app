@@ -5,7 +5,7 @@ import { useCollection, createItem, updateItem, toast, type Item } from "../lib/
 import { uploadImage } from "../lib/api";
 import { ItemMenu } from "../components/ItemMenu";
 
-const CATS = ["Career", "Money", "Body", "Love", "Travel", "Home", "Mind", "Style", "Family"];
+export const VISION_CATS = ["Career", "Money", "Body", "Love", "Travel", "Home", "Mind", "Style", "Family"];
 
 function Coverflow({ items }: { items: Item[] }) {
   const [i, setI] = useState(0);
@@ -102,7 +102,7 @@ export default function Vision() {
       {photos.length > 0 && <div className="mb-6"><Coverflow items={photos} /></div>}
       <div className="no-scrollbar mb-4 flex gap-1.5 overflow-x-auto">
         <button className={cx("chip py-1 text-xs", !cat && "border-white/50 bg-white/15 text-white")} onClick={() => setCat("")}>All</button>
-        {CATS.map((c) => <button key={c} className={cx("chip whitespace-nowrap py-1 text-xs", cat === c && "border-white/50 bg-white/15 text-white")} onClick={() => setCat(cat === c ? "" : c)}>{c} <span className="text-white/40">{items.filter((i) => i.data.category === c).length || ""}</span></button>)}
+        {VISION_CATS.map((c) => <button key={c} className={cx("chip whitespace-nowrap py-1 text-xs", cat === c && "border-white/50 bg-white/15 text-white")} onClick={() => setCat(cat === c ? "" : c)}>{c} <span className="text-white/40">{items.filter((i) => i.data.category === c).length || ""}</span></button>)}
       </div>
       {shown.length ? (
         <div className="columns-2 gap-3 md:columns-3 xl:columns-4">
@@ -120,7 +120,7 @@ export default function Vision() {
           {dialog?.kind === "image" && f.image && <button className="link text-xs" onClick={() => file.current?.click()}>Replace image</button>}
           <FieldWrap label={dialog?.kind === "quote" ? "Quote" : dialog?.kind === "goal" ? "Goal" : "Keyword / caption"}>{dialog?.kind === "quote" ? <textarea className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /> : <input className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />}</FieldWrap>
           {dialog?.kind === "quote" && <FieldWrap label="Author (optional)"><input className="input" value={f.author ?? ""} onChange={(e) => setF({ ...f, author: e.target.value })} /></FieldWrap>}
-          <FieldWrap label="Category"><select className="input" value={f.category ?? ""} onChange={(e) => setF({ ...f, category: e.target.value || undefined })}><option value="">—</option>{CATS.map((c) => <option key={c}>{c}</option>)}</select></FieldWrap>
+          <FieldWrap label="Category"><select className="input" value={f.category ?? ""} onChange={(e) => setF({ ...f, category: e.target.value || undefined })}><option value="">—</option>{VISION_CATS.map((c) => <option key={c}>{c}</option>)}</select></FieldWrap>
         </div>
       </Modal>
     </div>

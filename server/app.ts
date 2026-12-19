@@ -7,7 +7,7 @@ import { z } from "zod";
 import Anthropic from "@anthropic-ai/sdk";
 import { db, stmt, migrate } from "./db.js";
 import { requireAuth, setSession, clearSession, rateLimit, loadSecret, type AuthedRequest } from "./auth.js";
-import { aiConfigured, aiProvider, aiModel, streamChat, sortBrainDump } from "./ai.js";
+import { aiConfigured, aiProvider, aiModel, streamChat, sortBrainDump, organize } from "./ai.js";
 import { geminiAllModels, GeminiError } from "./gemini.js";
 
 /** Resolves once the database is migrated and the session secret is loaded; retried on the next request if it failed. */
@@ -278,6 +278,17 @@ app.post("/api/ai/sort", rateLimit(20, 60_000), h(async (req, res) => {
   if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
   const { today, weekday, text, mode } = Today.extend({ text: z.string().min(1).max(8000), mode: z.enum(["sort", "plan", "act"]).default("sort") }).parse(req.body);
   try { res.json({ items: await sortBrainDump(uidOf(req), today, weekday, text, mode) }); } catch (e) { console.error(e); aiError(res, e); }
+}));
+
+app.post("/api/ai/organize", rateLimit(20, 60_000), h(async (req, res) => {
+  if (!aiConfigured()) return res.status(503).json({ error: "AI is not configured on the server (set GEMINI_API_KEY or ANTHROPIC_API_KEY)." });
+  const { today, weekday, text, catalog, images } = Today.extend({
+    text: z.string().max(8000).default(""),
+    catalog: z.string().min(1).max(40000),
+    images: z.array(z.object({ mime: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]), data: z.string().max(2_000_000) })).max(8).default([]),
+  }).parse(req.body);
+  if (!text.trim() && !images.length) return res.json({ items: [] });
+  try { res.json({ items: await organize(today, weekday, text, catalog, images) }); } catch (e) { console.error(e); aiError(res, e); }
 }));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));

@@ -101,7 +101,7 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
               <h2 className="h-display text-xl">{title}</h2>
               <button className="btn-icon" onClick={onClose} aria-label="Close"><X size={18} /></button>
             </div>
-            <div className="overflow-y-auto px-5 py-4">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
             {footer && <div className="pb-safe flex justify-end gap-2 border-t border-white/10 px-5 py-3">{footer}</div>}
           </motion.div>
         </motion.div>
@@ -182,15 +182,20 @@ export function TagsInput({ value, onChange, placeholder }: { value: string[]; o
   );
 }
 
-export function ImageInput({ value, onChange, className }: { value?: string | null; onChange: (url: string | null) => void; className?: string }) {
+/** Pick a photo. Wraps on narrow screens so the buttons never spill over the page; `round` for a profile photo. */
+export function ImageInput({ value, onChange, className, round }: { value?: string | null; onChange: (url: string | null) => void; className?: string; round?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const shape = round ? "rounded-full" : "rounded-xl";
   return (
-    <div className={cx("flex items-center gap-3", className)}>
-      {value ? <img src={value} alt="" className="h-16 w-16 rounded-xl object-cover" /> : <div className="grid h-16 w-16 place-items-center rounded-xl bg-white/10 text-white/40"><Upload size={18} /></div>}
-      <div className="flex gap-2">
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => ref.current?.click()}>{busy ? <Loader2 className="animate-spin" size={14} /> : <Upload size={14} />}{value ? "Replace" : "Upload"}</button>
-        {value && <button type="button" className="btn-ghost" onClick={() => onChange(null)}>Remove</button>}
+    <div className={cx("flex min-w-0 flex-wrap items-center gap-3", round && "flex-col items-start", className)}>
+      <button type="button" onClick={() => ref.current?.click()} className={cx("relative shrink-0 overflow-hidden", round ? "h-24 w-24" : "h-16 w-16", shape)} aria-label={value ? "Replace photo" : "Upload photo"}>
+        {value ? <img src={value} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center bg-white/10 text-white/40"><Upload size={18} /></div>}
+        {busy && <div className="absolute inset-0 grid place-items-center bg-black/50"><Loader2 className="animate-spin" size={18} /></div>}
+      </button>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={busy} onClick={() => ref.current?.click()}><Upload size={13} />{value ? "Replace" : "Upload"}</button>
+        {value && <button type="button" className="btn-ghost px-3 py-1.5 text-xs text-rose-200" onClick={() => onChange(null)}>Remove</button>}
       </div>
       <input ref={ref} type="file" accept="image/*" hidden onChange={async (e) => {
         const f = e.target.files?.[0]; e.target.value = "";
