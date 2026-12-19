@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Plus, Target, Trophy, ChevronDown, Calendar } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, Radar, PolarRadiusAxis } from "recharts";
-import { PageHeader, Card, Check, Tabs, Ring, Empty, cx, Bar } from "../components/ui";
+import { PageHeader, Card, Check, Tabs, Ring, Empty, cx, Bar, PhotoFrame } from "../components/ui";
 import { useCollection, useChildren, updateItem, createItem, useStore, useLogs, setLog, type Item } from "../lib/store";
 import { countdown, fmt, todayKey, monthKey } from "../lib/dates";
 import { pct } from "../lib/stats";
@@ -29,7 +29,7 @@ function GoalCard({ g, onEdit }: { g: Item; onEdit: () => void }) {
   const v = ms.length ? pct(ms.filter((m) => m.done).length, ms.length) : g.data.progress ?? 0;
   return (
     <motion.div layout className={cx("glass overflow-hidden", g.done && "border-amber-300/40")}>
-      {g.data.image && <img src={g.data.image} alt="" className="h-32 w-full object-cover" />}
+      {g.data.image && <PhotoFrame src={g.data.image} className="aspect-[16/10] w-full" />}
       <div className="p-5">
         <div className="flex items-start gap-4">
           <Ring value={g.done ? 100 : v} size={68} stroke={7}><span className="text-sm font-bold">{g.done ? "🏆" : `${v}%`}</span></Ring>

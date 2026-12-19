@@ -113,7 +113,7 @@ export default function Vision() {
         <div className="space-y-4">
           {dialog?.kind === "image" && (
             <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onFile(e.dataTransfer.files[0]); }} className="grid min-h-[180px] place-items-center overflow-hidden rounded-2xl border-2 border-dashed border-white/20 bg-black/20">
-              {busy ? <Spinner /> : f.image ? <img src={f.image} alt="" className="max-h-64 w-full object-cover" /> : <button className="flex flex-col items-center gap-2 text-sm text-white/60" onClick={() => file.current?.click()}><Upload />Drop an image or click to upload</button>}
+              {busy ? <Spinner /> : f.image ? <img src={f.image} alt="" className="max-h-72 w-full object-contain" /> : <button className="flex flex-col items-center gap-2 text-sm text-white/60" onClick={() => file.current?.click()}><Upload />Drop an image or click to upload</button>}
               <input ref={file} type="file" accept="image/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
             </div>
           )}

@@ -182,21 +182,46 @@ export function TagsInput({ value, onChange, placeholder }: { value: string[]; o
   );
 }
 
-/** Pick a photo. Wraps on narrow screens so the buttons never spill over the page; `round` for a profile photo. */
+/** Shows the whole photo (never cropped): the picture sits on a blurred copy of itself, so any shape fills the frame nicely. */
+export function PhotoFrame({ src, className, children, dim }: { src: string; className?: string; children?: ReactNode; dim?: boolean }) {
+  return (
+    <div className={cx("relative overflow-hidden bg-black/40", className)}>
+      <img src={src} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-xl" loading="lazy" />
+      <img src={src} alt="" className={cx("relative h-full w-full object-contain transition", dim && "opacity-60 saturate-50")} loading="lazy" />
+      {children}
+    </div>
+  );
+}
+
+/** Pick a photo. The preview is big (the photo is what matters); the buttons stay small underneath. `round` for a profile photo. */
 export function ImageInput({ value, onChange, className, round }: { value?: string | null; onChange: (url: string | null) => void; className?: string; round?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const shape = round ? "rounded-full" : "rounded-xl";
+  const pick = () => ref.current?.click();
   return (
-    <div className={cx("flex min-w-0 flex-wrap items-center gap-3", round && "flex-col items-start", className)}>
-      <button type="button" onClick={() => ref.current?.click()} className={cx("relative shrink-0 overflow-hidden", round ? "h-24 w-24" : "h-16 w-16", shape)} aria-label={value ? "Replace photo" : "Upload photo"}>
-        {value ? <img src={value} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center bg-white/10 text-white/40"><Upload size={18} /></div>}
-        {busy && <div className="absolute inset-0 grid place-items-center bg-black/50"><Loader2 className="animate-spin" size={18} /></div>}
-      </button>
-      <div className="flex min-w-0 flex-wrap gap-2">
-        <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={busy} onClick={() => ref.current?.click()}><Upload size={13} />{value ? "Replace" : "Upload"}</button>
-        {value && <button type="button" className="btn-ghost px-3 py-1.5 text-xs text-rose-200" onClick={() => onChange(null)}>Remove</button>}
-      </div>
+    <div className={cx("flex min-w-0 flex-col gap-2", round && "items-start", className)}>
+      {round ? (
+        <button type="button" onClick={pick} className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full" aria-label={value ? "Replace photo" : "Upload photo"}>
+          {value ? <img src={value} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center bg-white/10 text-white/40"><Upload size={18} /></div>}
+          {busy && <div className="absolute inset-0 grid place-items-center bg-black/50"><Loader2 className="animate-spin" size={18} /></div>}
+        </button>
+      ) : value ? (
+        <button type="button" onClick={pick} className="block w-full overflow-hidden rounded-2xl border border-white/10" aria-label="Replace photo">
+          <PhotoFrame src={value} className="aspect-[4/3] max-h-72 w-full">
+            {busy && <div className="absolute inset-0 grid place-items-center bg-black/50"><Loader2 className="animate-spin" size={20} /></div>}
+          </PhotoFrame>
+        </button>
+      ) : (
+        <button type="button" onClick={pick} disabled={busy} className="grid aspect-[4/3] max-h-56 w-full place-items-center rounded-2xl border border-dashed border-white/20 bg-white/[.04] text-white/50 transition hover:border-accent-soft hover:text-white/80">
+          {busy ? <Loader2 className="animate-spin" size={22} /> : <span className="flex flex-col items-center gap-1.5 text-sm"><Upload size={22} />Add a photo</span>}
+        </button>
+      )}
+      {(value || round) && (
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={busy} onClick={pick}><Upload size={13} />{value ? "Replace" : "Upload"}</button>
+          {value && <button type="button" className="btn-ghost px-3 py-1.5 text-xs text-rose-200" onClick={() => onChange(null)}>Remove</button>}
+        </div>
+      )}
       <input ref={ref} type="file" accept="image/*" hidden onChange={async (e) => {
         const f = e.target.files?.[0]; e.target.value = "";
         if (!f) return;

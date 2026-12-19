@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PiggyBank, Plus, Trophy } from "lucide-react";
-import { PageHeader, Card, Modal, FieldWrap, Empty, Ring, Stat, cx, ImageInput } from "../components/ui";
+import { PageHeader, Card, Modal, FieldWrap, Empty, Ring, Stat, cx, ImageInput, PhotoFrame } from "../components/ui";
 import { useCollection, useStore, useSettings, createItem, updateItem, deleteItem, type Item } from "../lib/store";
 import { ItemMenu } from "../components/ItemMenu";
 import { money, sum } from "../lib/money";
@@ -55,7 +55,7 @@ function GoalCard({ g, cur, onEdit }: { g: Item; cur: string; onEdit: () => void
   };
   return (
     <div className="glass overflow-hidden">
-      {g.data.image && <div className="relative h-32"><img src={g.data.image} alt="" className="h-full w-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-ink-900/90 to-transparent" /></div>}
+      {g.data.image && <PhotoFrame src={g.data.image} className="aspect-[16/10] w-full" />}
       <div className="p-5">
         <div className="flex items-start gap-4">
           <Ring value={v} size={74} stroke={8}><span className="text-sm font-bold">{v}%</span></Ring>

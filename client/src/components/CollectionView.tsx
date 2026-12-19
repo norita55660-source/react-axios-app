@@ -6,14 +6,14 @@ import { createItem, createItems, updateItem, useCollection, useLogs, useSetting
 import { addDays, countdown, fmt, fmtTime, relDay, todayKey, diffDays } from "../lib/dates";
 import { money } from "../lib/money";
 import { pct, scheduledOn, streak, has } from "../lib/stats";
-import { Check, Bar, Empty, Stars, AddInline, cx } from "./ui";
+import { Check, Bar, Empty, Stars, AddInline, PhotoFrame, cx } from "./ui";
 import { ItemForm } from "./ItemForm";
 import { ItemMenu } from "./ItemMenu";
 import { ChildList } from "./ChildList";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function FieldChips({ fields, item, currency }: { fields: Field[]; item: Item; currency: string }) {
+export function FieldChips({ fields, item, currency, small }: { fields: Field[]; item: Item; currency: string; small?: boolean }) {
   const chips: React.ReactNode[] = [];
   for (const f of fields) {
     const v = item.data[f.key];
@@ -22,7 +22,7 @@ export function FieldChips({ fields, item, currency }: { fields: Field[]; item: 
       const soon = f.countdown && diffDays(v, todayKey()) >= 0 && diffDays(v, todayKey()) <= 7;
       chips.push(<span key={f.key} className={cx("chip", soon && "border-accent/50 text-accent-soft")}>{f.countdown ? `${relDay(v)} · ${countdown(v)}` : fmt(v, { day: "numeric", month: "short", year: v.slice(0, 4) === todayKey().slice(0, 4) ? undefined : "numeric" })}</span>);
     } else if (f.type === "time") chips.push(<span key={f.key} className="chip">{fmtTime(v)}</span>);
-    else if (f.type === "money") chips.push(<span key={f.key} className="chip">{f.label}: {money(v, currency)}</span>);
+    else if (f.type === "money") chips.push(<span key={f.key} className={cx("chip", small && "font-semibold text-white")}>{small ? "" : `${f.label}: `}{money(v, currency)}</span>);
     else if (f.type === "select") chips.push(<span key={f.key} className="chip">{f.options?.find((o) => o.value === v)?.label ?? v}</span>);
     else if (f.type === "rating") chips.push(<Stars key={f.key} value={v} size={12} />);
     else if (f.type === "tags") (v as string[]).forEach((t) => chips.push(<span key={f.key + t} className="chip">#{t}</span>));
@@ -31,7 +31,7 @@ export function FieldChips({ fields, item, currency }: { fields: Field[]; item: 
     else if (f.type === "number") chips.push(<span key={f.key} className="chip">{f.label}: {v}</span>);
     else chips.push(<span key={f.key} className="chip max-w-[14rem] truncate">{v}</span>);
   }
-  return chips.length ? <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{chips}</div> : null;
+  return chips.length ? <div className={cx("flex flex-wrap items-center", small ? "mt-1 gap-1 [&_.chip]:px-1.5 [&_.chip]:text-[10px]" : "mt-1.5 gap-1.5")}>{chips}</div> : null;
 }
 
 function ProgressFields({ fields, item }: { fields: Field[]; item: Item }) {
@@ -73,6 +73,46 @@ function WeekDots({ item }: { item: Item }) {
           className={cx("h-2.5 w-2.5 rounded-full transition hover:scale-150", on ? "bg-accent shadow-glow" : sched ? "bg-white/20" : "bg-white/[.06]")} />;
       })}
     </div>
+  );
+}
+
+/** Photo-first card: the whole picture is the hero; done-check and menu sit on it, title and details stay small underneath. */
+function PhotoCard({ def, item, currency, onEdit }: { def: CollectionDef; item: Item; currency: string; onEdit: () => void }) {
+  const [open, setOpen] = useState(false);
+  const img = def.fields.find((f) => f.type === "image" && item.data[f.key]);
+  const checked = item.done;
+  const tap = () => (def.children ? setOpen(!open) : onEdit());
+  return (
+    <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97 }}
+      className={cx("group glass-inset overflow-hidden transition hover:border-white/15", open && "col-span-2", checked && "border-accent/40")}>
+      <div className="relative">
+        <button className="block w-full text-left" onClick={tap} aria-label={item.title}>
+          {img ? <PhotoFrame src={item.data[img.key]} className="aspect-[4/5] w-full" dim={checked} />
+            : <div className="grid aspect-[4/5] w-full place-items-center bg-gradient-to-br from-accent/30 to-accent-2/30 text-4xl font-bold text-white/70">{item.title.trim().charAt(0).toUpperCase() || "•"}</div>}
+        </button>
+        {def.mode !== "list" && <div className="absolute left-2 top-2 rounded-full bg-black/45 p-1 backdrop-blur-md">
+          <Check size={24} checked={checked} label={item.title} className={checked ? "" : "border-white/85"} onChange={(v) => updateItem(item.id, { done: v })} />
+        </div>}
+        <div className="absolute right-2 top-2 rounded-full bg-black/45 backdrop-blur-md"><ItemMenu id={item.id} onEdit={onEdit} /></div>
+        {checked && <span className="pointer-events-none absolute bottom-2 left-2 rounded-full bg-gradient-to-r from-accent to-accent-2 px-2 py-0.5 text-[10px] font-bold shadow-glow">✓ Done</span>}
+      </div>
+      <button className="block w-full min-w-0 px-2.5 pb-2.5 pt-2 text-left" onClick={tap}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className={cx("min-w-0 flex-1 truncate text-sm font-semibold", checked && "text-white/50 line-through decoration-accent/70")}>{item.title}</span>
+          {def.children && <ChildProgress id={item.id} collection={def.children.collection} />}
+        </div>
+        <FieldChips small fields={def.fields} item={item} currency={currency} />
+      </button>
+      {def.fields.some((f) => f.progressOf) && <div className="px-2.5 pb-2.5"><ProgressFields fields={def.fields} item={item} /></div>}
+      <AnimatePresence>
+        {open && def.children && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="border-t border-white/[.07] px-3 py-3">
+            <div className="mb-2 flex items-center justify-between"><div className="label">{def.children.label}</div><button className="btn-icon h-7 w-7" aria-label="Collapse" onClick={() => setOpen(false)}><ChevronDown size={15} className="rotate-180" /></button></div>
+            <ChildList parentId={item.id} collection={def.children.collection} placeholder={`Add to ${def.children.label.toLowerCase()}`} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 }
 
@@ -214,14 +254,20 @@ export function CollectionView({ def, filter, defaults, hideHeader }: { def: Col
                 {def.presets && <button className="btn-ghost" onClick={() => createItems(def.presets!.map((p) => ({ collection: def.id, title: p.title, data: { ...defaults, ...p.data } })))}>Add starter {def.label.toLowerCase()}</button>}</div>} />
           ) : (
             <div className="space-y-6">
-              {groups.map((g) => (
+              {(def.mode !== "daily" && items.some((i) => def.fields.some((f) => f.type === "image" && i.data[f.key])) ? [{ key: "all", label: "", items: groups.flatMap((g) => g.items) }] : groups).map((g) => (
                 <div key={g.key}>
                   {g.label && <div className="label mb-2 px-1">{g.label} <span className="text-white/30">· {g.items.length}</span></div>}
-                  <div className={cx(def.mode === "cards" ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-3" : "space-y-2")}>
-                    <AnimatePresence initial={false}>
-                      {g.items.map((i) => <ItemRow key={i.id} def={def} item={i} currency={currency} onEdit={() => setEditing(i)} />)}
-                    </AnimatePresence>
-                  </div>
+                  {(() => {
+                    const photos = def.mode !== "daily" && g.items.some((i) => def.fields.some((f) => f.type === "image" && i.data[f.key]));
+                    return (
+                      <div className={cx(photos ? "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4" : def.mode === "cards" ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-3" : "space-y-2")}>
+                        <AnimatePresence initial={false}>
+                          {g.items.map((i) => photos ? <PhotoCard key={i.id} def={def} item={i} currency={currency} onEdit={() => setEditing(i)} />
+                            : <ItemRow key={i.id} def={def} item={i} currency={currency} onEdit={() => setEditing(i)} />)}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
               {items.length === 0 && q && <p className="text-center text-sm text-white/50">Nothing matches “{q}”.</p>}
