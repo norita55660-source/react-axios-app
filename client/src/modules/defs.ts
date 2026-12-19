@@ -20,6 +20,8 @@ export interface CollectionDef {
   /** starter items the user can add with one click (never auto-inserted) */
   presets?: { title: string; data?: Record<string, unknown> }[];
   sortBy?: string;
+  /** A shared view: shows (and adds to) items of another collection that match `data`, so one item lives in both places. */
+  source?: { collection: string; data: Record<string, unknown> };
 }
 export interface ModuleDef { id: string; label: string; icon: LucideIcon; group: string; tagline: string; collections?: CollectionDef[] }
 
@@ -30,6 +32,7 @@ const time: Field = { key: "time", label: "Time", type: "time" };
 const reminder: Field = { key: "reminder", label: "Reminder time", type: "time", hideInCard: true };
 const days: Field = { key: "days", label: "Days", type: "days", hideInCard: true };
 const priority: Field = { key: "priority", label: "Priority", type: "select", options: opt("High", "Medium", "Low") };
+const WISH_FIELDS: Field[] = [{ key: "category", label: "Category", type: "select", options: opt("Fashion", "Beauty", "Tech", "Home", "Experience", "Books") }, { key: "price", label: "Price", type: "money" }, priority, { key: "link", label: "Link", type: "url" }, { key: "image", label: "Photo", type: "image" }];
 const cost = (label = "Budget"): Field => ({ key: "budget", label, type: "money" });
 
 export const SLOT_OPTIONS = opt("Morning", "Midday", "Evening", "Night");
@@ -98,7 +101,7 @@ export const MODULES: ModuleDef[] = [
       { id: "maintenance", label: "Personal maintenance", item: "task", mode: "checklist", fields: [{ key: "every", label: "Every (days)", type: "number" }, date("Last done", "last"), notes],
         presets: [{ title: "Nails", data: { every: 14 } }, { title: "Haircut", data: { every: 60 } }, { title: "Eyebrows", data: { every: 21 } }, { title: "Change pillowcase", data: { every: 7 } }] },
       { id: "selfcare_challenges", label: "Challenges", item: "challenge", mode: "cards", fields: [date("Start", "start"), { key: "length", label: "Length (days)", type: "number", default: 30 }, notes], children: { collection: "challenge_days", label: "Check-ins" } },
-      { id: "beauty_wishlist", label: "Beauty wishlist", item: "wish", mode: "checklist", fields: [{ key: "price", label: "Price", type: "money" }, { key: "link", label: "Link", type: "url" }, priority] },
+      { id: "beauty_wishlist", label: "Beauty wishlist", item: "wish", mode: "cards", source: { collection: "wishlist", data: { category: "beauty" } }, fields: WISH_FIELDS },
     ],
   },
   { id: "goals", label: "Goals", icon: Target, group: "Dream", tagline: "Steps, not resolutions" },
@@ -170,7 +173,7 @@ export const MODULES: ModuleDef[] = [
     id: "wishlist", label: "Wishlist", icon: Gift, group: "Life", tagline: "Things I'd love",
     collections: [
       { id: "wishlist", label: "Wishlist", item: "wish", mode: "cards", groupBy: "category",
-        fields: [{ key: "category", label: "Category", type: "select", options: opt("Fashion", "Beauty", "Tech", "Home", "Experience", "Books") }, { key: "price", label: "Price", type: "money" }, priority, { key: "link", label: "Link", type: "url" }, { key: "image", label: "Photo", type: "image" }] },
+        fields: WISH_FIELDS },
     ],
   },
   {

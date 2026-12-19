@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Plus, Search, Flame, Sparkles, Minus, ExternalLink } from "lucide-react";
 import type { CollectionDef, Field } from "../modules/defs";
-import { createItem, createItems, updateItem, useCollection, useLogs, useSettings, setLog, useChildren, type Item } from "../lib/store";
+import { createItem, createItems, deleteItem, updateItem, useCollection, useLogs, useSettings, setLog, useChildren, type Item } from "../lib/store";
 import { addDays, countdown, fmt, fmtTime, relDay, todayKey, diffDays } from "../lib/dates";
 import { money } from "../lib/money";
 import { pct, scheduledOn, streak, has } from "../lib/stats";
@@ -11,6 +11,7 @@ import { ItemForm } from "./ItemForm";
 import { ItemMenu } from "./ItemMenu";
 import { ChildList } from "./ChildList";
 
+const moved = new Set<string>();
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function FieldChips({ fields, item, currency, small }: { fields: Field[]; item: Item; currency: string; small?: boolean }) {
@@ -199,7 +200,20 @@ function Kanban({ def, items, currency, onEdit }: { def: CollectionDef; items: I
 
 /** Generic, schema-driven module view: checklist / daily / cards / list / kanban, with real CRUD. */
 export function CollectionView({ def, filter, defaults, hideHeader }: { def: CollectionDef; filter?: (i: Item) => boolean; defaults?: Record<string, unknown>; hideHeader?: boolean }) {
-  const all = useCollection(def.id, null);
+  const own = useCollection(def.id, null);
+  const shared = useCollection(def.source?.collection ?? "", null);
+  const all = useMemo(() => def.source ? [...shared.filter((i) => Object.entries(def.source!.data).every(([k, v]) => i.data[k] === v)), ...own] : own, [def.source, shared, own]);
+  // Items saved in the old separate list move once into the shared one, so they show in both places.
+  useEffect(() => {
+    if (!def.source) return;
+    const legacy = own.filter((i) => !moved.has(i.id));
+    if (!legacy.length) return;
+    legacy.forEach((i) => moved.add(i.id));
+    const src = def.source;
+    createItems(legacy.map((i) => ({ collection: src.collection, title: i.title, done: i.done, data: { ...i.data, ...src.data } })))
+      .then((made) => { if (made.length === legacy.length) legacy.forEach((i) => deleteItem(i.id, { undo: false })); });
+  }, [def.source, own]);
+  if (def.source) { defaults = { ...def.source.data, ...defaults }; def = { ...def, id: def.source.collection }; }
   const currency = useSettings().currency ?? "MAD";
   const logs = useLogs();
   const [q, setQ] = useState("");

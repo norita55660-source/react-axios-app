@@ -19,7 +19,7 @@ export default function Generic({ module: m }: { module: ModuleDef }) {
       <PageHeader eyebrow={<span className="inline-flex items-center gap-1.5"><Icon size={13} />{m.label}</span>} title={m.tagline} />
       {cols.length > 1 && (
         <div className="no-scrollbar mb-5 overflow-x-auto">
-          <Tabs value={def.id} onChange={setTab} tabs={cols.map((c) => { const n = items.filter((i) => i.collection === c.id && !i.parent_id).length; return { value: c.id, label: <>{c.label}{n ? <span className="ml-1 text-white/40">{n}</span> : null}</> }; })} />
+          <Tabs value={def.id} onChange={setTab} tabs={cols.map((c) => { const n = items.filter((i) => !i.parent_id && (i.collection === c.id || (c.source && i.collection === c.source.collection && Object.entries(c.source.data).every(([k, v]) => i.data[k] === v)))).length; return { value: c.id, label: <>{c.label}{n ? <span className="ml-1 text-white/40">{n}</span> : null}</> }; })} />
         </div>
       )}
       <CollectionView key={def.id} def={def} />

@@ -43,7 +43,7 @@ const CUSTOM: Target[] = [
   { collection: "books", label: "Books", item: "book", fields: BOOK_FIELDS },
 ];
 
-const GENERIC: Target[] = MODULES.flatMap((m) => (m.collections ?? []).flatMap((c) => {
+const GENERIC: Target[] = MODULES.flatMap((m) => (m.collections ?? []).filter((c) => !c.source).flatMap((c) => {
   const own: Target = { collection: c.id, label: m.label === c.label ? c.label : `${m.label} › ${c.label}`, item: c.item, fields: c.fields };
   if (!c.children) return [own];
   return [own, { collection: c.children.collection, label: `${own.label} › ${c.children.label}`, item: c.children.label.toLowerCase(), parentOf: c.id, fields: c.children.fields ?? [] }];
@@ -69,7 +69,10 @@ export function toItems(props: Proposal[], images: string[]) {
   const ids = new Map<string, string>();
   const out: { id: string; collection: string; title: string; data: Record<string, unknown>; parent_id: string | null; done: boolean }[] = [];
   const skipped: string[] = [];
-  for (const p of props) {
+  for (const raw of props) {
+    // A shared view (e.g. Self-care › Beauty wishlist) stores its items in the main collection.
+    const view = MODULES.flatMap((m) => m.collections ?? []).find((c) => c.id === raw.collection && c.source);
+    const p = view ? { ...raw, collection: view.source!.collection, fields: [...(raw.fields ?? []).filter((f) => !(f.key in view.source!.data)), ...Object.entries(view.source!.data).map(([key, value]) => ({ key, value: value as string }))] } : raw;
     const t = byId.get(p.collection);
     const title = (p.title ?? "").trim().slice(0, 200);
     if (!t || !title) { skipped.push(title || p.collection); continue; }
